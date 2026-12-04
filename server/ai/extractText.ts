@@ -1,5 +1,3 @@
-import mammoth from "mammoth";
-import { PDFParse } from "pdf-parse";
 import type { SupportedUploadKind } from "../storage.js";
 
 export interface ExtractedDocument {
@@ -103,15 +101,13 @@ export async function extractTextFromBuffer(
   let pageCount: number | undefined;
 
   if (kind === "pdf") {
-    const parser = new PDFParse({ data: buffer });
-    try {
-      const result = await parser.getText();
-      rawText = result.text || "";
-      pageCount = result.total;
-    } finally {
-      await parser.destroy();
-    }
+    const { extractText, getDocumentProxy } = await import("unpdf");
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const { totalPages, text: extractedText } = await extractText(pdf, { mergePages: true });
+    rawText = extractedText || "";
+    pageCount = totalPages;
   } else if (kind === "docx") {
+    const mammoth = await import("mammoth");
     const result = await mammoth.extractRawText({ buffer });
     rawText = result.value || "";
   } else {
