@@ -62,3 +62,4 @@ yarn-error.log*
 
 # Vercel
 .vercel
+.neon
