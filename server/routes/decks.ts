@@ -11,24 +11,38 @@ const uuidParam = z.string().uuid("Invalid deck ID");
 const cardInputSchema = z.object({
   question: z.string().trim().min(1),
   answer: z.string().trim().min(1),
-  explanation: z.string().trim().optional().default(""),
+  explanation: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? ""),
   card_type: z.enum(["flashcard", "multiple_choice", "true_false"]).optional().default("flashcard"),
   options: z.array(z.string()).nullable().optional(),
   correct_option_index: z.number().int().min(0).max(10).nullable().optional(),
-  tags: z.array(z.string()).optional().default([]),
+  tags: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
 });
 
 const createDeckSchema = z.object({
   name: z.string().trim().min(1, "Deck name is required").max(255),
   description: z.string().trim().max(2000).nullable().optional(),
-  tags: z.array(z.string().trim().max(40)).max(10).optional().default([]),
+  tags: z
+    .array(z.string().trim().max(40))
+    .max(10)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
   cards: z.array(cardInputSchema).max(500).optional().default([]),
 });
 
 const updateDeckSchema = z.object({
   name: z.string().trim().min(1).max(255).optional(),
   description: z.string().trim().max(2000).nullable().optional(),
-  tags: z.array(z.string().trim().max(40)).max(10).optional(),
+  tags: z.array(z.string().trim().max(40)).max(10).nullable().optional(),
 });
 
 const importDeckSchema = z.object({

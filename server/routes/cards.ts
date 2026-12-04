@@ -7,19 +7,38 @@ export const cardRoutes = new Hono();
 
 const uuidParam = z.string().uuid("Invalid ID");
 
-const createCardSchema = z.object({
-  question: z.string().trim().min(1),
-  answer: z.string().trim().min(1),
+export const createCardSchema = z.object({
+  question: z.string().trim().min(1, "Question is required"),
+  answer: z.string().trim().min(1, "Answer is required"),
   explanation: z.string().trim().max(2000).nullable().optional(),
   card_type: z.enum(["flashcard", "multiple_choice", "true_false"]).optional().default("flashcard"),
   options: z.array(z.string()).nullable().optional(),
   correct_option_index: z.number().int().min(0).max(10).nullable().optional(),
-  tags: z.array(z.string()).optional().default([]),
+  tags: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
   position: z.number().int().min(0).optional(),
   difficulty: z.number().int().min(0).max(5).optional().default(3),
 });
 
-const updateCardSchema = createCardSchema.partial();
+export const updateCardSchema = z.object({
+  question: z.string().trim().min(1, "Question is required").optional(),
+  answer: z.string().trim().min(1, "Answer is required").optional(),
+  explanation: z.string().trim().max(2000).nullable().optional(),
+  card_type: z.enum(["flashcard", "multiple_choice", "true_false"]).optional(),
+  options: z.array(z.string()).nullable().optional(),
+  correct_option_index: z.number().int().min(0).max(10).nullable().optional(),
+  tags: z.array(z.string()).nullable().optional(),
+  position: z.number().int().min(0).optional(),
+  difficulty: z.number().int().min(0).max(5).optional(),
+});
+
+function formatZodIssue(issue?: z.ZodIssue, fallback = "Invalid payload"): string {
+  if (!issue) return fallback;
+  return issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
+}
 
 const reorderSchema = z.object({
   cardOrders: z.array(
@@ -74,7 +93,7 @@ cardRoutes.post("/decks/:deckId/cards", requireAuth, async (c) => {
   const body = await c.req.json();
   const parsed = createCardSchema.safeParse(body);
   if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message || "Invalid card payload" }, 400);
+    return c.json({ error: formatZodIssue(parsed.error.issues[0], "Invalid card payload") }, 400);
   }
 
   const db = getDb();
@@ -115,7 +134,7 @@ cardRoutes.patch("/cards/:cardId", requireAuth, async (c) => {
   const body = await c.req.json();
   const parsed = updateCardSchema.safeParse(body);
   if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message || "Invalid card update" }, 400);
+    return c.json({ error: formatZodIssue(parsed.error.issues[0], "Invalid card update") }, 400);
   }
 
   const db = getDb();

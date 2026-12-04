@@ -38,29 +38,58 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSh
 
   const handleSave = async () => {
     if (editingIndex !== null && editedCard) {
+      const trimmedQuestion = editedCard.question.trim();
+      const trimmedAnswer = editedCard.answer.trim();
+      if (!trimmedQuestion || !trimmedAnswer) {
+        toast({
+          title: "Missing required fields",
+          description: "Please enter both a question and an answer.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      let normalizedOptions: string[] | null = null;
+      let normalizedCorrectIdx: number | null = null;
+      if (editedCard.card_type === "multiple_choice") {
+        const cleanedOptions = (editedCard.options || []).map((o) => o.trim()).filter(Boolean);
+        if (cleanedOptions.length < 2) {
+          toast({
+            title: "Add more options",
+            description: "Multiple choice cards require at least 2 non-empty options.",
+            variant: "destructive",
+          });
+          return;
+        }
+        normalizedOptions = cleanedOptions;
+        normalizedCorrectIdx = Math.min(editedCard.correct_option_index ?? 0, cleanedOptions.length - 1);
+      }
+
+      const normalizedTags = editedCard.tags ?? [];
+
       try {
         setSaving(true);
-        
+
         // Check if this is a new card (temporary ID) or existing
         const isNewCard = editedCard.id.startsWith('card-');
-        
+
         if (isNewCard) {
           // Create new card
           const newCard = await cardService.createCard(deckId, {
-            question: editedCard.question,
-            answer: editedCard.answer,
+            question: trimmedQuestion,
+            answer: trimmedAnswer,
             card_type: editedCard.card_type,
-            options: editedCard.options,
-            correct_option_index: editedCard.correct_option_index,
-            tags: editedCard.tags,
+            options: normalizedOptions,
+            correct_option_index: normalizedCorrectIdx,
+            tags: normalizedTags,
             position: editedCard.position,
             difficulty: editedCard.difficulty,
           });
-          
+
           const newCards = [...cards];
           newCards[editingIndex] = newCard;
           onCardsUpdate(newCards);
-          
+
           toast({
             title: "Card created",
             description: "New card has been added to the deck",
@@ -68,24 +97,24 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSh
         } else {
           // Update existing card
           const updatedCard = await cardService.updateCard(editedCard.id, {
-            question: editedCard.question,
-            answer: editedCard.answer,
+            question: trimmedQuestion,
+            answer: trimmedAnswer,
             card_type: editedCard.card_type,
-            options: editedCard.options,
-            correct_option_index: editedCard.correct_option_index,
-            tags: editedCard.tags,
+            options: normalizedOptions,
+            correct_option_index: normalizedCorrectIdx,
+            tags: normalizedTags,
           });
-          
+
           const newCards = [...cards];
           newCards[editingIndex] = updatedCard;
           onCardsUpdate(newCards);
-          
+
           toast({
             title: "Card updated",
             description: "Your changes have been saved",
           });
         }
-        
+
         setEditingIndex(null);
         setEditedCard(null);
       } catch (error) {
@@ -102,6 +131,9 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSh
   };
 
   const handleCancel = () => {
+    if (editingIndex !== null && editedCard?.id.startsWith('card-')) {
+      onCardsUpdate(cards.filter((_, i) => i !== editingIndex));
+    }
     setEditingIndex(null);
     setEditedCard(null);
   };
@@ -159,7 +191,7 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSh
       card_type: 'flashcard',
       options: null,
       correct_option_index: null,
-      tags: null,
+      tags: [],
       position: cards.length,
       difficulty: 3,
       created_at: new Date().toISOString()
@@ -241,7 +273,7 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSh
                     value={editedCard.card_type}
                     onValueChange={(value) => handleCardTypeChange(value as 'flashcard' | 'multiple_choice')}
                   >
-                    <SelectTrigger className="mt-2">
+                    <SelectTrigger id={`card-type-${index}`} className="mt-2">
                       <SelectValue placeholder="Select card type" />
                     </SelectTrigger>
                     <SelectContent>
