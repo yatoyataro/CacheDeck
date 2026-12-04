@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { getDb } from "../db";
-import { getEnv } from "../env";
+import { getDb } from "../db.js";
+import { getEnv } from "../env.js";
 
 export const healthRoutes = new Hono();
 

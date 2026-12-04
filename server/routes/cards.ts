@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireAuth, type AuthUser } from "../auth";
-import { canAccessDeck, getDb, isDeckOwner } from "../db";
+import { requireAuth, type AuthUser } from "../auth.js";
+import { canAccessDeck, getDb, isDeckOwner } from "../db.js";
 
 export const cardRoutes = new Hono();
 

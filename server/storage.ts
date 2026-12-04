@@ -5,7 +5,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
-import { getEnv } from "./env";
+import { getEnv } from "./env.js";
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 

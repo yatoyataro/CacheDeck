@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireAuth, type AuthUser } from "../auth";
-import { canAccessDeck, getDb } from "../db";
-import { calculateSm2 } from "../sm2";
+import { requireAuth, type AuthUser } from "../auth.js";
+import { canAccessDeck, getDb } from "../db.js";
+import { calculateSm2 } from "../sm2.js";
 
 export const statsRoutes = new Hono();
 

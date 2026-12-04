@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import OpenAI from "openai";
 import { z } from "zod";
-import { getEnv } from "../env";
-import { chunkDocumentText } from "./extractText";
+import { getEnv } from "../env.js";
+import { chunkDocumentText } from "./extractText.js";
 
 export type NimModelPreset = "balanced" | "fast" | "deep";
 export type DifficultyLevel = "mixed" | "foundational" | "exam";

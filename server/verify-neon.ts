@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
-import { getDb } from "./db";
-import { getEnv } from "./env";
+import { getDb } from "./db.js";
+import { getEnv } from "./env.js";
 import {
   deleteFromStorage,
   downloadBufferFromStorage,
   uploadBufferToStorage,
-} from "./storage";
+} from "./storage.js";
 
 async function verifyAll() {
   const env = getEnv();

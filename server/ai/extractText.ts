@@ -1,6 +1,6 @@
 import mammoth from "mammoth";
 import { PDFParse } from "pdf-parse";
-import type { SupportedUploadKind } from "../storage";
+import type { SupportedUploadKind } from "../storage.js";
 
 export interface ExtractedDocument {
   text: string;

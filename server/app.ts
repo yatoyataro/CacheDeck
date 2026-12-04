@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { getEnv } from "./env";
-import { healthRoutes } from "./routes/health";
-import { profileRoutes } from "./routes/profile";
-import { deckRoutes } from "./routes/decks";
-import { cardRoutes } from "./routes/cards";
-import { uploadRoutes } from "./routes/upload";
-import { statsRoutes } from "./routes/stats";
-import { shareRoutes } from "./routes/shares";
+import { getEnv } from "./env.js";
+import { healthRoutes } from "./routes/health.js";
+import { profileRoutes } from "./routes/profile.js";
+import { deckRoutes } from "./routes/decks.js";
+import { cardRoutes } from "./routes/cards.js";
+import { uploadRoutes } from "./routes/upload.js";
+import { statsRoutes } from "./routes/stats.js";
+import { shareRoutes } from "./routes/shares.js";
 
 const app = new Hono().basePath("/api");
 

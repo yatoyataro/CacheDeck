@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
-import app from "./app";
-import { getEnv } from "./env";
+import app from "./app.js";
+import { getEnv } from "./env.js";
 
 const env = getEnv();
 const port = Number(process.env.API_PORT || 3001);

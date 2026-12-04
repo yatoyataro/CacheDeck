@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireAuth, type AuthUser } from "../auth";
-import { getDb, isDeckOwner } from "../db";
+import { requireAuth, type AuthUser } from "../auth.js";
+import { getDb, isDeckOwner } from "../db.js";
 
 export const shareRoutes = new Hono();
 

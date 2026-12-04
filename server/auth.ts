@@ -1,6 +1,6 @@
 import type { Context, Next } from "hono";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { getEnv } from "./env";
+import { getEnv } from "./env.js";
 
 export interface AuthUser {
   id: string;

@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireAuth, type AuthUser } from "../auth";
-import { getDb } from "../db";
-import { deleteFromStorage } from "../storage";
+import { requireAuth, type AuthUser } from "../auth.js";
+import { getDb } from "../db.js";
+import { deleteFromStorage } from "../storage.js";
 
 export const profileRoutes = new Hono();
 

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireAuth, type AuthUser } from "../auth";
-import { getDb } from "../db";
+import { requireAuth, type AuthUser } from "../auth.js";
+import { getDb } from "../db.js";
 import {
   buildStorageKey,
   deleteFromStorage,
@@ -9,9 +9,9 @@ import {
   downloadBufferFromStorage,
   uploadBufferToStorage,
   type SupportedUploadKind,
-} from "../storage";
-import { extractTextFromBuffer } from "../ai/extractText";
-import { generateCardsWithNim } from "../ai/nim";
+} from "../storage.js";
+import { extractTextFromBuffer } from "../ai/extractText.js";
+import { generateCardsWithNim } from "../ai/nim.js";
 
 export const uploadRoutes = new Hono();
 

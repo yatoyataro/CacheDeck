@@ -1,5 +1,5 @@
 import { neon } from "@neondatabase/serverless";
-import { getEnv } from "./env";
+import { getEnv } from "./env.js";
 
 export type DbSql = (
   strings: TemplateStringsArray,
