@@ -1,121 +1,55 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { supabase } from '@/utils/supabase/client';
-import { Loader2 } from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { authService } from "@/services/authService";
+import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 
 const AuthCallback = () => {
   const navigate = useNavigate();
-  const { toast } = useToast();
-  const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
-  const [errorMessage, setErrorMessage] = useState('');
+  const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
+  const [message, setMessage] = useState("Completing sign-in...");
 
   useEffect(() => {
-    const handleAuthCallback = async () => {
+    let timer: number | undefined;
+    async function finish() {
       try {
-        // Get the code from URL parameters
-        const params = new URLSearchParams(window.location.search);
-        const code = params.get('code');
-        const error = params.get('error');
-        const errorDescription = params.get('error_description');
-
-        // Check for errors from the OAuth provider
-        if (error) {
-          setStatus('error');
-          setErrorMessage(errorDescription || error);
-          toast({
-            title: 'Authentication failed',
-            description: errorDescription || error,
-            variant: 'destructive',
-          });
-          setTimeout(() => navigate('/'), 3000);
-          return;
+        const state = await authService.refreshSession();
+        if (state.user) {
+          setStatus("success");
+          setMessage("Signed in! Redirecting to your dashboard...");
+          timer = window.setTimeout(() => navigate("/"), 900);
+        } else {
+          setStatus("error");
+          setMessage("Could not verify your session. Please try signing in again.");
         }
-
-        // Exchange the code for a session
-        if (code) {
-          const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-
-          if (exchangeError) {
-            setStatus('error');
-            setErrorMessage(exchangeError.message);
-            toast({
-              title: 'Authentication failed',
-              description: exchangeError.message,
-              variant: 'destructive',
-            });
-            setTimeout(() => navigate('/'), 3000);
-            return;
-          }
-
-          if (data.session) {
-            setStatus('success');
-            toast({
-              title: 'Welcome!',
-              description: 'You have successfully signed in with Google.',
-            });
-            // Redirect to dashboard after successful login
-            setTimeout(() => navigate('/'), 1000);
-            return;
-          }
-        }
-
-        // If we get here without code or session, something went wrong
-        setStatus('error');
-        setErrorMessage('No authentication code received');
-        setTimeout(() => navigate('/'), 3000);
-      } catch (err: any) {
-        console.error('Auth callback error:', err);
-        setStatus('error');
-        setErrorMessage(err.message || 'An unexpected error occurred');
-        toast({
-          title: 'Error',
-          description: err.message || 'An unexpected error occurred',
-          variant: 'destructive',
-        });
-        setTimeout(() => navigate('/'), 3000);
+      } catch (err) {
+        setStatus("error");
+        setMessage(err instanceof Error ? err.message : "Authentication failed.");
       }
+    }
+    finish();
+    return () => {
+      if (timer) window.clearTimeout(timer);
     };
-
-    handleAuthCallback();
-  }, [navigate, toast]);
+  }, [navigate]);
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center">
-      <div className="text-center space-y-4">
-        {status === 'loading' && (
-          <>
-            <Loader2 className="h-12 w-12 animate-spin mx-auto text-primary" />
-            <h2 className="text-2xl font-bold">Completing sign in...</h2>
-            <p className="text-muted-foreground">Please wait while we authenticate your account</p>
-          </>
+    <div className="min-h-screen flex items-center justify-center bg-background p-4">
+      <Card className="max-w-md w-full p-8 text-center space-y-4 gradient-card shadow-card">
+        {status === "loading" && <Loader2 className="w-10 h-10 animate-spin text-primary mx-auto" />}
+        {status === "success" && <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />}
+        {status === "error" && <XCircle className="w-10 h-10 text-destructive mx-auto" />}
+        <h1 className="text-xl font-bold">
+          {status === "loading" ? "Signing you in" : status === "success" ? "Welcome to LarahCacheDeck" : "Sign-in issue"}
+        </h1>
+        <p className="text-sm text-muted-foreground">{message}</p>
+        {status === "error" && (
+          <Button variant="gradient" onClick={() => navigate("/")}>
+            Return Home
+          </Button>
         )}
-        
-        {status === 'success' && (
-          <>
-            <div className="h-12 w-12 mx-auto rounded-full bg-green-100 dark:bg-green-900 flex items-center justify-center">
-              <svg className="h-6 w-6 text-green-600 dark:text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-            </div>
-            <h2 className="text-2xl font-bold">Success!</h2>
-            <p className="text-muted-foreground">Redirecting to dashboard...</p>
-          </>
-        )}
-        
-        {status === 'error' && (
-          <>
-            <div className="h-12 w-12 mx-auto rounded-full bg-red-100 dark:bg-red-900 flex items-center justify-center">
-              <svg className="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </div>
-            <h2 className="text-2xl font-bold">Authentication Failed</h2>
-            <p className="text-muted-foreground">{errorMessage}</p>
-            <p className="text-sm text-muted-foreground">Redirecting to home page...</p>
-          </>
-        )}
-      </div>
+      </Card>
     </div>
   );
 };

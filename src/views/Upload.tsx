@@ -1,708 +1,530 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import { BottomNavigation } from "@/components/mobile/BottomNavigation";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Upload as UploadIcon, FileText, ArrowLeft, Plus, Trash2, ClipboardPaste } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import { useState } from "react";
-import { useToast } from "@/hooks/use-toast";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { createDeckWithCards, uploadFile, processUploadWithAI, processNotesWithAI, type CardInput } from "@/services/uploadService";
-import { useAuth } from "@/hooks/useAuth";
 import { ProgressBar } from "@/components/ui/progress-bar";
-import { convertDocxToPdf } from "@/lib/docxToPdf";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import {
+  createDeckWithCards,
+  processNotesWithAI,
+  processUploadWithAI,
+  uploadFile,
+  type CardInput,
+  type CardStyle,
+  type DifficultyLevel,
+  type NimModelPreset,
+} from "@/services/uploadService";
+import {
+  Upload as UploadIcon,
+  FileText,
+  ArrowLeft,
+  Plus,
+  Trash2,
+  ClipboardPaste,
+  Sparkles,
+} from "lucide-react";
 
 interface ManualCard {
   id: string;
   question: string;
   answer: string;
+  explanation: string;
   options: string[];
 }
+
+const VALID_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
 
 const Upload = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { isAuthenticated } = useAuth();
+
   const [dragActive, setDragActive] = useState(false);
   const [fileName, setFileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState("");
-  
-  // Form state
+
   const [deckTitle, setDeckTitle] = useState("");
   const [deckDescription, setDeckDescription] = useState("");
-  
-  const [manualCards, setManualCards] = useState<ManualCard[]>([
-    { id: "1", question: "", answer: "", options: ["", "", "", ""] }
-  ]);
-  
-  // Paste Notes state
-  const [pastedNotes, setPastedNotes] = useState("");
 
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
-      setDragActive(true);
-    } else if (e.type === "dragleave") {
-      setDragActive(false);
+  // AI options
+  const [preset, setPreset] = useState<NimModelPreset>("balanced");
+  const [cardCount, setCardCount] = useState<number>(20);
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>("mixed");
+  const [cardStyle, setCardStyle] = useState<CardStyle>("multiple_choice");
+
+  const [pastedNotes, setPastedNotes] = useState("");
+  const [manualCards, setManualCards] = useState<ManualCard[]>([
+    { id: "1", question: "", answer: "", explanation: "", options: ["", "", "", ""] },
+  ]);
+
+  const validateSelectedFile = (file: File) => {
+    const lower = file.name.toLowerCase();
+    const okExt = VALID_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    if (!okExt) {
+      toast({
+        title: "Unsupported file type",
+        description: "Please upload a PDF, DOCX, TXT, or Markdown (.md) file.",
+        variant: "destructive",
+      });
+      return;
     }
+    if (file.size > 20 * 1024 * 1024) {
+      toast({
+        title: "File too large",
+        description: "Maximum file size is 20 MB.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setFileName(file.name);
+    setSelectedFile(file);
+    if (!deckTitle.trim()) {
+      setDeckTitle(file.name.replace(/\.[^.]+$/, ""));
+    }
+    toast({ title: "File ready", description: `"${file.name}" selected.` });
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      const validTypes = ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
-      if (validTypes.includes(file.type) || file.name.endsWith('.pdf') || file.name.endsWith('.docx')) {
-        setFileName(file.name);
-        setSelectedFile(file);
-        toast({
-          title: "File selected",
-          description: `"${file.name}" is ready to upload`,
-        });
-      } else {
-        toast({
-          title: "Invalid file type",
-          description: "Please upload a PDF or DOCX file only",
-          variant: "destructive",
-        });
-      }
+    if (e.dataTransfer.files?.[0]) {
+      validateSelectedFile(e.dataTransfer.files[0]);
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      const validTypes = ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
-      if (validTypes.includes(file.type) || file.name.endsWith('.pdf') || file.name.endsWith('.docx')) {
-        setFileName(file.name);
-        setSelectedFile(file);
-        toast({
-          title: "File selected",
-          description: `"${file.name}" is ready to upload`,
-        });
-      } else {
-        toast({
-          title: "Invalid file type",
-          description: "Please upload a PDF or DOCX file only",
-          variant: "destructive",
-        });
-      }
-    }
-  };
-
-  const addManualCard = () => {
-    setManualCards([...manualCards, { id: Date.now().toString(), question: "", answer: "", options: ["", "", "", ""] }]);
-  };
-
-  const removeManualCard = (index: number) => {
-    setManualCards(manualCards.filter((_, i) => i !== index));
-  };
-
-  const updateManualCard = (index: number, field: 'question' | 'answer', value: string) => {
-    const newCards = [...manualCards];
-    newCards[index] = { ...newCards[index], [field]: value };
-    setManualCards(newCards);
-  };
-
-  const updateManualCardOption = (cardIndex: number, optionIndex: number, value: string) => {
-    const newCards = [...manualCards];
-    const newOptions = [...newCards[cardIndex].options];
-    newOptions[optionIndex] = value;
-    newCards[cardIndex] = { ...newCards[cardIndex], options: newOptions };
-    setManualCards(newCards);
-  };
-
-  const handleFileUpload = async (e: React.FormEvent) => {
+  const handleFileUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
     if (!isAuthenticated) {
-      toast({
-        title: "Authentication required",
-        description: "Please log in to upload a deck",
-        variant: "destructive",
-      });
+      toast({ title: "Sign in required", description: "Please sign in first.", variant: "destructive" });
       return;
     }
-
-    if (!deckTitle.trim()) {
-      toast({
-        title: "Deck title required",
-        description: "Please enter a title for your deck",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (!selectedFile) {
-      toast({
-        title: "No file selected",
-        description: "Please select a file to upload",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setProgress(10);
-      setProgressMessage("Preparing file...");
-      
-      let fileToUpload = selectedFile;
-      
-      // Check if file is DOCX and convert to PDF
-      if (selectedFile.name.endsWith('.docx')) {
-        setProgressMessage("Converting DOCX to PDF...");
-        setProgress(20);
-        
-        try {
-          const pdfBlob = await convertDocxToPdf(selectedFile);
-          const pdfFileName = selectedFile.name.replace('.docx', '.pdf');
-          fileToUpload = new File([pdfBlob], pdfFileName, { type: 'application/pdf' });
-          
-          toast({
-            title: "Conversion successful",
-            description: "DOCX file converted to PDF",
-          });
-        } catch (error) {
-          console.error('DOCX conversion error:', error);
-          toast({
-            title: "Conversion failed",
-            description: "Failed to convert DOCX to PDF. Please try uploading a PDF file instead.",
-            variant: "destructive",
-          });
-          setLoading(false);
-          setProgress(0);
-          return;
-        }
-      }
-      
-      // Step 1: Upload file
-      setProgressMessage("Uploading file to storage...");
-      setProgress(30);
-      
-      const { deck, upload } = await uploadFile(fileToUpload, deckTitle, deckDescription);
-      
-      if (!upload) {
-        throw new Error('Upload failed - no upload record created');
-      }
-      
-      // Step 2: Process with AI
-      setProgressMessage("AI is analyzing your document...");
-      setProgress(50);
-      
-      // Simulate progress during AI processing
-      const progressInterval = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= 95) {
-            clearInterval(progressInterval);
-            return 95;
-          }
-          return prev + 5;
-        });
-      }, 1000);
-      
-      const result = await processUploadWithAI((upload as any).id);
-      
-      clearInterval(progressInterval);
-      setProgress(100);
-      setProgressMessage("Finalizing...");
-      
-      toast({
-        title: "Success! 🎉",
-        description: `Created ${result.cards_created} flashcards from your document`,
-      });
-      
-      // Navigate to the deck
-      setTimeout(() => {
-        navigate(`/study/${(deck as any).id}`);
-      }, 500);
-    } catch (error: any) {
-      console.error('Upload error:', error);
-      toast({
-        title: "Upload failed",
-        description: error.message || "Failed to upload deck. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-      setProgress(0);
-      setProgressMessage("");
-    }
-  };
-
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (!isAuthenticated) {
-      toast({
-        title: "Authentication required",
-        description: "Please log in to create a deck",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (!deckTitle.trim()) {
-      toast({
-        title: "Deck title required",
-        description: "Please enter a title for your deck",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    // Validate cards
-    const validCards: CardInput[] = [];
-    for (let i = 0; i < manualCards.length; i++) {
-      const card = manualCards[i];
-      if (!card.question.trim() || !card.answer.trim()) {
-        toast({
-          title: "Invalid card",
-          description: `Card ${i + 1} must have both a question and answer`,
-          variant: "destructive",
-        });
-        return;
-      }
-
-      // Check if all options are filled for multiple choice
-      const filledOptions = card.options.filter(opt => opt.trim().length > 0);
-      if (filledOptions.length > 0 && filledOptions.length < 2) {
-        toast({
-          title: "Invalid options",
-          description: `Card ${i + 1} must have at least 2 options for multiple choice`,
-          variant: "destructive",
-        });
-        return;
-      }
-
-      validCards.push({
-        question: card.question.trim(),
-        answer: card.answer.trim(),
-        card_type: filledOptions.length >= 2 ? 'multiple_choice' : 'flashcard',
-        options: filledOptions.length >= 2 ? filledOptions : undefined,
-        correct_option_index: filledOptions.length >= 2 ? 0 : undefined,
-      });
-    }
-
-    try {
-      setLoading(true);
-      await createDeckWithCards({
-        name: deckTitle,
-        description: deckDescription,
-        cards: validCards,
-      });
-      
-      toast({
-        title: "Success!",
-        description: `Deck "${deckTitle}" created with ${validCards.length} cards`,
-      });
-      
-      navigate("/");
-    } catch (error: any) {
-      console.error('Create deck error:', error);
-      toast({
-        title: "Creation failed",
-        description: error.message || "Failed to create deck. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handlePasteNotesSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (!isAuthenticated) {
-      toast({
-        title: "Authentication required",
-        description: "Please log in to create a deck",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (!deckTitle.trim()) {
-      toast({
-        title: "Deck title required",
-        description: "Please enter a title for your deck",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (!pastedNotes.trim()) {
-      toast({
-        title: "Notes required",
-        description: "Please paste your notes to generate flashcards",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (pastedNotes.trim().length < 50) {
-      toast({
-        title: "Notes too short",
-        description: "Please provide at least 50 characters of notes",
-        variant: "destructive",
-      });
+    if (!selectedFile || !deckTitle.trim()) {
+      toast({ title: "Missing details", description: "Select a file and enter a deck title.", variant: "destructive" });
       return;
     }
 
     try {
       setLoading(true);
       setProgress(20);
-      setProgressMessage("Analyzing your notes...");
-      
-      // Simulate progress during AI processing
-      const progressInterval = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= 95) {
-            clearInterval(progressInterval);
-            return 95;
-          }
-          return prev + 5;
-        });
-      }, 1000);
-      
-      const result = await processNotesWithAI(pastedNotes, deckTitle, deckDescription);
-      
-      clearInterval(progressInterval);
-      setProgress(100);
-      setProgressMessage("Finalizing...");
-      
-      toast({
-        title: "Success! 🎉",
-        description: `Created ${result.cards_created} flashcards from your notes`,
+      setProgressMessage("Uploading document to Neon Object Storage...");
+
+      const { deck, upload } = await uploadFile(selectedFile, deckTitle, deckDescription);
+
+      setProgress(55);
+      setProgressMessage("Extracting text & generating cards with NVIDIA NIM...");
+
+      const res = await processUploadWithAI(upload.id, {
+        preset,
+        count: cardCount,
+        difficulty,
+        cardStyle,
       });
-      
-      // Navigate to the deck
-      setTimeout(() => {
-        navigate(`/study/${result.deck_id}`);
-      }, 500);
-    } catch (error: any) {
-      console.error('Process notes error:', error);
+
+      setProgress(100);
+      setProgressMessage("Done!");
       toast({
-        title: "Processing failed",
-        description: error.message || "Failed to generate flashcards. Please try again.",
+        title: "Deck created!",
+        description: `Generated ${res.cards_created} cards using ${res.model_used}.`,
+      });
+      navigate(`/study/${deck.id}`);
+    } catch (err) {
+      toast({
+        title: "Generation failed",
+        description: err instanceof Error ? err.message : "Could not process file.",
         variant: "destructive",
       });
     } finally {
       setLoading(false);
       setProgress(0);
-      setProgressMessage("");
     }
   };
+
+  const handleNotesSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      toast({ title: "Sign in required", description: "Please sign in first.", variant: "destructive" });
+      return;
+    }
+    if (!deckTitle.trim() || pastedNotes.trim().length < 50) {
+      toast({
+        title: "More content needed",
+        description: "Enter a deck title and at least 50 characters of notes.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setProgress(45);
+      setProgressMessage("Analyzing notes with NVIDIA NIM...");
+
+      const res = await processNotesWithAI(pastedNotes, deckTitle, deckDescription, {
+        preset,
+        count: cardCount,
+        difficulty,
+        cardStyle,
+      });
+
+      setProgress(100);
+      toast({
+        title: "Deck created!",
+        description: `Generated ${res.cards_created} cards using ${res.model_used}.`,
+      });
+      navigate(`/study/${res.deck_id}`);
+    } catch (err) {
+      toast({
+        title: "Generation failed",
+        description: err instanceof Error ? err.message : "Could not process notes.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+      setProgress(0);
+    }
+  };
+
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      toast({ title: "Sign in required", description: "Please sign in first.", variant: "destructive" });
+      return;
+    }
+    const valid = manualCards.filter((c) => c.question.trim() && c.answer.trim());
+    if (!deckTitle.trim() || valid.length === 0) {
+      toast({
+        title: "Missing cards",
+        description: "Enter a deck title and at least one complete card.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const cards: CardInput[] = valid.map((c) => {
+        const nonEmptyOpts = c.options.map((o) => o.trim()).filter(Boolean);
+        const isMc = nonEmptyOpts.length >= 2;
+        return {
+          question: c.question.trim(),
+          answer: c.answer.trim(),
+          explanation: c.explanation.trim() || undefined,
+          card_type: isMc ? "multiple_choice" : "flashcard",
+          options: isMc ? [c.answer.trim(), ...nonEmptyOpts.filter((o) => o !== c.answer.trim())].slice(0, 4) : undefined,
+          correct_option_index: isMc ? 0 : undefined,
+        };
+      });
+
+      const res = await createDeckWithCards({
+        name: deckTitle.trim(),
+        description: deckDescription.trim() || undefined,
+        cards,
+      });
+      toast({ title: "Deck created!", description: `Saved ${res.cardCount} cards.` });
+      navigate(`/study/${res.deck.id}`);
+    } catch (err) {
+      toast({
+        title: "Could not save deck",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const AiConfigPanel = () => (
+    <div className="p-4 rounded-2xl bg-muted/50 border border-border space-y-4">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <Sparkles className="w-4 h-4 text-primary" />
+        NVIDIA NIM Generation Settings
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="space-y-1.5">
+          <Label className="text-xs">Model Preset</Label>
+          <select
+            value={preset}
+            onChange={(e) => setPreset(e.target.value as NimModelPreset)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value="balanced">Balanced · GLM-5.3 Flash</option>
+            <option value="fast">Fast · Nemotron 3.5 Lightning</option>
+            <option value="deep">Deep · Nemotron 3 Ultra</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label className="text-xs">Card Count</Label>
+          <select
+            value={cardCount}
+            onChange={(e) => setCardCount(Number(e.target.value))}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value={10}>10 cards</option>
+            <option value={20}>20 cards</option>
+            <option value={35}>35 cards</option>
+            <option value={50}>50 cards</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label className="text-xs">Difficulty</Label>
+          <select
+            value={difficulty}
+            onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value="mixed">Mixed (Bloom&apos;s)</option>
+            <option value="foundational">Foundational</option>
+            <option value="exam">Exam / Challenging</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label className="text-xs">Card Format</Label>
+          <select
+            value={cardStyle}
+            onChange={(e) => setCardStyle(e.target.value as CardStyle)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value="multiple_choice">Multiple Choice</option>
+            <option value="flashcard">Flip Flashcards</option>
+            <option value="mixed">Mixed (65% MCQ / 35% Flip)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <Header />
-      
-      <ProgressBar 
-        isProcessing={loading} 
-        progress={progress} 
-        message={progressMessage} 
-      />
-      
-      <main className="container mx-auto px-4 py-8 max-w-3xl flex-1">
-        <Button
-          variant="ghost"
-          onClick={() => navigate("/")}
-          className="mb-6"
-        >
-          <ArrowLeft className="h-4 w-4" />
+
+      <main className="container mx-auto px-4 md:px-6 py-6 md:py-8 flex-1 max-w-4xl">
+        <Button variant="ghost" onClick={() => navigate("/")} className="mb-4 -ml-2">
+          <ArrowLeft className="w-4 h-4 mr-2" />
           Back to Dashboard
         </Button>
 
-        <div className="mb-8">
-          <h2 className="text-3xl font-bold mb-2">Upload New Deck</h2>
-          <p className="text-muted-foreground">Upload a PDF file to create a new study deck</p>
+        <div className="mb-6">
+          <h1 className="text-2xl sm:text-3xl font-bold">Create a Study Deck</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Upload a document, paste lecture notes for NVIDIA NIM AI generation, or craft cards manually.
+          </p>
         </div>
 
-        <Card className="p-6 gradient-card shadow-card mb-6">
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="title">Deck Title</Label>
+        <Card className="p-5 sm:p-7 gradient-card shadow-card space-y-6">
+          {/* Shared Deck Metadata */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="deck-title">Deck Title *</Label>
               <Input
-                id="title"
-                placeholder="e.g., Computer Science 101"
-                className="mt-2"
+                id="deck-title"
                 value={deckTitle}
                 onChange={(e) => setDeckTitle(e.target.value)}
+                placeholder="e.g., Operating Systems Midterm"
                 disabled={loading}
-                required
               />
             </div>
-
-            <div>
-              <Label htmlFor="description">Description</Label>
-              <Textarea
-                id="description"
-                placeholder="Brief description of what this deck covers..."
-                className="mt-2 min-h-[100px]"
+            <div className="space-y-2">
+              <Label htmlFor="deck-desc">Description (Optional)</Label>
+              <Input
+                id="deck-desc"
                 value={deckDescription}
                 onChange={(e) => setDeckDescription(e.target.value)}
+                placeholder="Chapters 1–4 summary"
                 disabled={loading}
               />
             </div>
           </div>
-        </Card>
 
-        <Tabs defaultValue="upload" className="w-full">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="upload" disabled={loading}>Upload File</TabsTrigger>
-            <TabsTrigger value="paste" disabled={loading}>Paste Notes</TabsTrigger>
-            <TabsTrigger value="manual" disabled={loading}>Create Manually</TabsTrigger>
-          </TabsList>
+          <Tabs defaultValue="file" className="w-full">
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="file" className="gap-1.5 text-xs sm:text-sm">
+                <UploadIcon className="w-4 h-4" /> Document
+              </TabsTrigger>
+              <TabsTrigger value="notes" className="gap-1.5 text-xs sm:text-sm">
+                <ClipboardPaste className="w-4 h-4" /> Paste Notes
+              </TabsTrigger>
+              <TabsTrigger value="manual" className="gap-1.5 text-xs sm:text-sm">
+                <FileText className="w-4 h-4" /> Manual
+              </TabsTrigger>
+            </TabsList>
 
-          <TabsContent value="upload" className="space-y-6">
-            <form onSubmit={handleFileUpload}>
-              <Card
-                className={`p-8 gradient-card shadow-card transition-smooth border-2 border-dashed ${
-                  dragActive ? "border-primary bg-primary/5" : "border-border"
-                }`}
-                onDragEnter={handleDrag}
-                onDragLeave={handleDrag}
-                onDragOver={handleDrag}
-                onDrop={handleDrop}
-              >
-                <div className="flex flex-col items-center justify-center text-center space-y-4">
-                  <div className="w-16 h-16 rounded-full gradient-primary flex items-center justify-center shadow-card">
-                    {fileName ? (
-                      <FileText className="h-8 w-8 text-primary-foreground" />
-                    ) : (
-                      <UploadIcon className="h-8 w-8 text-primary-foreground" />
-                    )}
-                  </div>
-
-                  {fileName ? (
-                    <div>
-                      <p className="text-lg font-semibold text-foreground">{fileName}</p>
-                      <p className="text-sm text-muted-foreground mt-1">File ready to upload</p>
-                    </div>
-                  ) : (
-                    <div>
-                      <p className="text-lg font-semibold text-foreground">
-                        Drag and drop your file here
-                      </p>
-                      <p className="text-sm text-muted-foreground mt-1">or</p>
-                    </div>
-                  )}
-
-                  <div>
-                    <Input
-                      id="file-upload"
-                      type="file"
-                      accept=".pdf,.docx"
-                      className="hidden"
-                      onChange={handleFileChange}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => document.getElementById("file-upload")?.click()}
-                    >
-                      {fileName ? "Choose Different File" : "Browse Files"}
-                    </Button>
-                  </div>
-
-                  <p className="text-xs text-muted-foreground">
-                    Supported formats: PDF, DOCX (Max 20MB)
+            <TabsContent value="file" className="mt-5">
+              <form onSubmit={handleFileUploadSubmit} className="space-y-5">
+                <div
+                  onDragEnter={(e) => { e.preventDefault(); setDragActive(true); }}
+                  onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+                  onDragLeave={(e) => { e.preventDefault(); setDragActive(false); }}
+                  onDrop={handleDrop}
+                  className={`border-2 border-dashed rounded-2xl p-8 text-center transition-smooth ${
+                    dragActive ? "border-primary bg-primary/5" : "border-border hover:border-primary/50"
+                  }`}
+                >
+                  <UploadIcon className="w-10 h-10 text-primary mx-auto mb-3" />
+                  <p className="font-semibold text-sm sm:text-base">
+                    {fileName ? fileName : "Drag & drop your study document here"}
                   </p>
-                </div>
-              </Card>
-
-              <div className="flex gap-4 mt-6">
-                <Button type="submit" variant="gradient" size="lg" className="flex-1" disabled={loading}>
-                  <UploadIcon className="h-5 w-5" />
-                  {loading ? "Processing with AI..." : "Upload & Generate Cards"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  onClick={() => navigate("/")}
-                  disabled={loading}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </TabsContent>
-
-          <TabsContent value="paste" className="space-y-6">
-            <form onSubmit={handlePasteNotesSubmit}>
-              <Card className="p-8 gradient-card shadow-card">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="w-12 h-12 rounded-full gradient-primary flex items-center justify-center shadow-card">
-                      <ClipboardPaste className="h-6 w-6 text-primary-foreground" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-semibold">Paste Your Notes</h3>
-                      <p className="text-sm text-muted-foreground">
-                        AI will analyze your notes and generate flashcards automatically
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="notes">Your Notes</Label>
-                    <Textarea
-                      id="notes"
-                      placeholder="Paste your lecture notes, study materials, or any text content here...
-
-Example:
-• Photosynthesis is the process by which plants convert light energy into chemical energy
-• It occurs in the chloroplasts of plant cells
-• The main equation: 6CO2 + 6H2O + light → C6H12O6 + 6O2
-• Chlorophyll is the green pigment that absorbs light..."
-                      className="mt-2 min-h-[300px] font-mono text-sm"
-                      value={pastedNotes}
-                      onChange={(e) => setPastedNotes(e.target.value)}
+                  <p className="text-xs text-muted-foreground mt-1 mb-4">
+                    Supports PDF, DOCX, TXT, and Markdown (.md) up to 20 MB
+                  </p>
+                  <label className="inline-flex">
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,.txt,.md"
+                      className="sr-only"
                       disabled={loading}
-                      required
+                      onChange={(e) => e.target.files?.[0] && validateSelectedFile(e.target.files[0])}
                     />
-                    <p className="text-xs text-muted-foreground mt-2">
-                      {pastedNotes.length} characters • Minimum 50 characters required
-                    </p>
-                  </div>
-
-                  <div className="bg-muted/50 rounded-lg p-4 space-y-2">
-                    <h4 className="text-sm font-semibold">💡 Tips for better results:</h4>
-                    <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-                      <li>Include clear definitions and explanations</li>
-                      <li>Use bullet points or numbered lists</li>
-                      <li>Provide more context for better question quality</li>
-                      <li>Include examples, facts, and key concepts</li>
-                    </ul>
-                  </div>
+                    <span className="px-4 py-2 rounded-xl border border-input bg-background hover:bg-muted text-sm font-medium cursor-pointer">
+                      Browse Files
+                    </span>
+                  </label>
                 </div>
-              </Card>
 
-              <div className="flex gap-4 mt-6">
-                <Button type="submit" variant="gradient" size="lg" className="flex-1" disabled={loading || pastedNotes.trim().length < 50}>
-                  <ClipboardPaste className="h-5 w-5" />
-                  {loading ? "Generating Cards..." : "Generate Flashcards"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  onClick={() => navigate("/")}
-                  disabled={loading}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </TabsContent>
+                <AiConfigPanel />
 
-          <TabsContent value="manual" className="space-y-6">
-            <form onSubmit={handleManualSubmit}>
-              <div className="space-y-4">
-                {manualCards.map((card, cardIndex) => (
-                  <Card key={card.id} className="p-6 gradient-card shadow-card">
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="inline-block px-3 py-1 rounded-full bg-primary/10 text-primary text-sm font-medium">
-                        Card {cardIndex + 1}
-                      </div>
+                {loading && (
+                  <div className="space-y-2">
+                    <ProgressBar isProcessing={loading} progress={progress} message={progressMessage} />
+                  </div>
+                )}
+
+                <Button type="submit" variant="gradient" size="lg" className="w-full rounded-xl" disabled={loading}>
+                  {loading ? "Generating Deck..." : "Upload & Generate with NVIDIA NIM"}
+                </Button>
+              </form>
+            </TabsContent>
+
+            <TabsContent value="notes" className="mt-5">
+              <form onSubmit={handleNotesSubmit} className="space-y-5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="pasted-notes">Lecture Notes or Study Guide</Label>
+                    <span className="text-xs font-mono text-muted-foreground">
+                      {pastedNotes.trim().length} / 50+ chars
+                    </span>
+                  </div>
+                  <Textarea
+                    id="pasted-notes"
+                    rows={10}
+                    value={pastedNotes}
+                    onChange={(e) => setPastedNotes(e.target.value)}
+                    placeholder="Paste your lecture notes, definitions, or textbook excerpts here..."
+                    disabled={loading}
+                  />
+                </div>
+
+                <AiConfigPanel />
+
+                {loading && (
+                  <div className="space-y-2">
+                    <ProgressBar isProcessing={loading} progress={progress} message={progressMessage} />
+                  </div>
+                )}
+
+                <Button type="submit" variant="gradient" size="lg" className="w-full rounded-xl" disabled={loading}>
+                  {loading ? "Generating Deck..." : "Generate Deck from Notes"}
+                </Button>
+              </form>
+            </TabsContent>
+
+            <TabsContent value="manual" className="mt-5">
+              <form onSubmit={handleManualSubmit} className="space-y-4">
+                {manualCards.map((card, idx) => (
+                  <div key={card.id} className="p-4 rounded-xl border border-border bg-background/60 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono font-semibold text-muted-foreground">
+                        CARD {idx + 1}
+                      </span>
                       {manualCards.length > 1 && (
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
-                          onClick={() => removeManualCard(cardIndex)}
+                          onClick={() => setManualCards((prev) => prev.filter((_, i) => i !== idx))}
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="w-4 h-4 text-destructive" />
                         </Button>
                       )}
                     </div>
 
-                    <div className="space-y-4">
-                      <div>
-                        <Label htmlFor={`question-${cardIndex}`}>Question/Term</Label>
-                        <Textarea
-                          id={`question-${cardIndex}`}
-                          placeholder="Enter the question or term"
-                          value={card.question}
-                          onChange={(e) => updateManualCard(cardIndex, "question", e.target.value)}
-                          className="mt-2 min-h-[80px]"
-                          required
-                        />
-                      </div>
-
-                      <div>
-                        <Label htmlFor={`answer-${cardIndex}`}>Answer/Definition</Label>
-                        <Textarea
-                          id={`answer-${cardIndex}`}
-                          placeholder="Enter the answer or definition"
-                          value={card.answer}
-                          onChange={(e) => updateManualCard(cardIndex, "answer", e.target.value)}
-                          className="mt-2 min-h-[80px]"
-                          required
-                        />
-                      </div>
-
-                      <div>
-                        <Label>Multiple Choice Options (First option will be the correct answer)</Label>
-                        <div className="space-y-2 mt-2">
-                          {card.options?.map((option, optionIndex) => (
-                            <Input
-                              key={optionIndex}
-                              placeholder={`Option ${optionIndex + 1}${optionIndex === 0 ? ' (Correct Answer)' : ''}`}
-                              value={option}
-                              onChange={(e) => updateManualCardOption(cardIndex, optionIndex, e.target.value)}
-                              required
-                            />
-                          ))}
-                        </div>
-                      </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Input
+                        placeholder="Question *"
+                        value={card.question}
+                        onChange={(e) => {
+                          const next = [...manualCards];
+                          next[idx] = { ...next[idx], question: e.target.value };
+                          setManualCards(next);
+                        }}
+                      />
+                      <Input
+                        placeholder="Answer *"
+                        value={card.answer}
+                        onChange={(e) => {
+                          const next = [...manualCards];
+                          next[idx] = { ...next[idx], answer: e.target.value };
+                          setManualCards(next);
+                        }}
+                      />
                     </div>
-                  </Card>
+                    <Input
+                      placeholder="Explanation (optional)"
+                      value={card.explanation}
+                      onChange={(e) => {
+                        const next = [...manualCards];
+                        next[idx] = { ...next[idx], explanation: e.target.value };
+                        setManualCards(next);
+                      }}
+                    />
+                  </div>
                 ))}
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  onClick={addManualCard}
-                >
-                  <Plus className="h-5 w-5" />
-                  Add Another Card
-                </Button>
-              </div>
-
-              <div className="flex gap-4 mt-6">
-                <Button type="submit" variant="gradient" size="lg" className="flex-1" disabled={loading}>
-                  {loading ? "Creating..." : "Create Deck"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  onClick={() => navigate("/")}
-                  disabled={loading}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </TabsContent>
-        </Tabs>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-xl"
+                    onClick={() =>
+                      setManualCards((prev) => [
+                        ...prev,
+                        { id: String(Date.now()), question: "", answer: "", explanation: "", options: ["", "", "", ""] },
+                      ])
+                    }
+                  >
+                    <Plus className="w-4 h-4 mr-2" /> Add Card
+                  </Button>
+                  <Button type="submit" variant="gradient" className="flex-1 rounded-xl" disabled={loading}>
+                    {loading ? "Saving..." : "Create Deck"}
+                  </Button>
+                </div>
+              </form>
+            </TabsContent>
+          </Tabs>
+        </Card>
       </main>
 
       <Footer />
+      <BottomNavigation />
     </div>
   );
 };

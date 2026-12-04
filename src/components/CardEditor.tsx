@@ -21,9 +21,10 @@ interface CardEditorProps {
   cards: CardType[];
   onCardsUpdate: (cards: CardType[]) => void;
   onStartStudying: () => void;
+  isSharedDeck?: boolean; // Add flag to determine if this is a shared deck
 }
 
-export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying }: CardEditorProps) => {
+export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSharedDeck = false }: CardEditorProps) => {
   const { toast } = useToast();
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editedCard, setEditedCard] = useState<CardType | null>(null);
@@ -54,8 +55,6 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying }: Ca
             tags: editedCard.tags,
             position: editedCard.position,
             difficulty: editedCard.difficulty,
-            times_reviewed: 0,
-            times_correct: 0,
           });
           
           const newCards = [...cards];
@@ -162,9 +161,7 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying }: Ca
       correct_option_index: null,
       tags: null,
       position: cards.length,
-      difficulty: 2.5,
-      times_reviewed: 0,
-      times_correct: 0,
+      difficulty: 3,
       created_at: new Date().toISOString()
     };
     onCardsUpdate([...cards, newCard]);
@@ -346,38 +343,45 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying }: Ca
                     <p className="text-muted-foreground">{card.answer}</p>
                   </div>
                   <div className="flex gap-2">
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      onClick={() => handleEdit(index)}
-                      disabled={editingIndex !== null}
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </Button>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      onClick={() => handleDelete(index)}
-                      disabled={deleting === card.id || editingIndex !== null}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      {deleting === card.id && "..."}
-                    </Button>
+                    {!isSharedDeck && (
+                      <>
+                        <Button 
+                          variant="outline" 
+                          size="sm" 
+                          onClick={() => handleEdit(index)}
+                          disabled={editingIndex !== null}
+                        >
+                          <Edit2 className="h-4 w-4" />
+                        </Button>
+                        <Button 
+                          variant="outline" 
+                          size="sm" 
+                          onClick={() => handleDelete(index)}
+                          disabled={deleting === card.id || editingIndex !== null}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          {deleting === card.id && "..."}
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
                 {card.options && card.options.length > 0 && (
                   <div className="mt-4 pt-4 border-t border-border">
                     <p className="text-sm font-medium mb-2">Multiple Choice Options:</p>
                     <ul className="space-y-1">
-                      {card.options.map((option, optIndex) => (
-                        <li key={optIndex} className="text-sm text-muted-foreground flex items-center gap-2">
-                          <span className="w-6 h-6 rounded-full gradient-primary flex items-center justify-center text-primary-foreground text-xs">
-                            {String.fromCharCode(65 + optIndex)}
-                          </span>
-                          {option}
-                          {optIndex === 0 && <span className="text-green-500 text-xs">(Correct)</span>}
-                        </li>
-                      ))}
+                      {card.options.map((option, optIndex) => {
+                        const isCorrectOpt = optIndex === (card.correct_option_index ?? 0);
+                        return (
+                          <li key={optIndex} className="text-sm text-muted-foreground flex items-center gap-2">
+                            <span className="w-6 h-6 rounded-full gradient-primary flex items-center justify-center text-primary-foreground text-xs">
+                              {String.fromCharCode(65 + optIndex)}
+                            </span>
+                            {option}
+                            {isCorrectOpt && <span className="text-emerald-600 dark:text-emerald-400 text-xs font-medium">(Correct)</span>}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
@@ -387,10 +391,12 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying }: Ca
         ))}
       </div>
 
-      <Button onClick={handleAddCard} variant="outline" className="w-full" size="lg">
-        <Plus className="h-5 w-5" />
-        Add New Card
-      </Button>
+      {!isSharedDeck && (
+        <Button onClick={handleAddCard} variant="outline" className="w-full" size="lg">
+          <Plus className="h-5 w-5" />
+          Add New Card
+        </Button>
+      )}
     </div>
   );
 };

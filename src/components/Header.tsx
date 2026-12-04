@@ -1,99 +1,118 @@
-import { Moon, Sun, User, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { Moon, Sun, Plus, BookOpen, LayoutDashboard } from "lucide-react";
+import { Lightning } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { useNavigate } from "react-router-dom";
-import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthDialog } from "@/components/AuthDialog";
-import { useToast } from "@/hooks/use-toast";
+import { UserAvatar } from "@/components/UserAvatar";
 
 export const Header = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [isDark, setIsDark] = useState(false);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
-  const { user, isAuthenticated, signOut, loading } = useAuth();
-  const { toast } = useToast();
+  const { isAuthenticated, loading } = useAuth();
 
   useEffect(() => {
-    const darkMode = localStorage.getItem("darkMode") === "true";
-    setIsDark(darkMode);
-    if (darkMode) {
-      document.documentElement.classList.add("dark");
-    }
+    const stored = localStorage.getItem("darkMode");
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const enabled = stored !== null ? stored === "true" : prefersDark;
+    setIsDark(enabled);
+    document.documentElement.classList.toggle("dark", enabled);
   }, []);
 
-  const toggleTheme = () => {
-    const newDarkMode = !isDark;
-    setIsDark(newDarkMode);
-    localStorage.setItem("darkMode", String(newDarkMode));
-    document.documentElement.classList.toggle("dark");
-  };
-
-  const handleLogin = () => {
-    setAuthDialogOpen(true);
-  };
-
-  const handleLogout = async () => {
-    const { error } = await signOut();
-    if (error) {
-      toast({
-        title: "Error",
-        description: "Failed to log out. Please try again.",
-        variant: "destructive",
-      });
-    } else {
-      toast({
-        title: "Logged out",
-        description: "You have been successfully logged out.",
-      });
+  const toggleDarkMode = () => {
+    const next = !isDark;
+    setIsDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      const consentRaw = localStorage.getItem("lcd_cookie_consent_v1");
+      const allowed = !consentRaw || Boolean(JSON.parse(consentRaw)?.preferences);
+      if (allowed) {
+        localStorage.setItem("darkMode", String(next));
+      }
+    } catch {
+      // Ignore storage errors
     }
   };
 
-  return (
-    <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-50">
-      <div className="container mx-auto px-3 sm:px-4 md:px-6 py-3 sm:py-4 flex items-center justify-between">
-        <div 
-          className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-smooth active:scale-95"
-          onClick={() => navigate("/")}
-        >
-          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg gradient-primary flex items-center justify-center font-bold text-xl sm:text-2xl text-primary-foreground shadow-card">
-            LBD
-          </div>
-          <h1 className="text-lg sm:text-xl md:text-2xl font-bold">
-            <span className="hidden sm:inline">LarahBigDeck</span>
-            <span className="sm:hidden">LBD</span>
-          </h1>
-        </div>
+  const navItems = [
+    { label: "Dashboard", path: "/", icon: LayoutDashboard },
+    { label: "Decks", path: "/decks", icon: BookOpen },
+    { label: "Create", path: "/upload", icon: Plus },
+  ];
 
-        <div className="flex items-center gap-2 sm:gap-3">
+  return (
+    <header className="border-b border-border/80 bg-background/80 backdrop-blur-md sticky top-0 z-40">
+      <div className="container mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4">
+        {/* Brand */}
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg pr-2"
+        >
+          <div className="w-9 h-9 rounded-xl gradient-primary flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+            <Lightning weight="duotone" className="w-5 h-5 text-white" />
+          </div>
+          <div className="text-left">
+            <span className="font-display font-bold text-lg tracking-tight block leading-none">
+              Larah<span className="text-primary">Cache</span>Deck
+            </span>
+            <span className="text-[10px] font-mono text-muted-foreground tracking-wider uppercase hidden sm:block">
+              Smart Study Studio
+            </span>
+          </div>
+        </button>
+
+        {/* Desktop Nav */}
+        {isAuthenticated && (
+          <nav aria-label="Main navigation" className="hidden md:flex items-center gap-1 bg-muted/60 p-1 rounded-xl border border-border/60">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = location.pathname === item.path;
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => navigate(item.path)}
+                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-smooth ${
+                    active
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-2">
           <Button
             variant="ghost"
             size="icon"
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="h-9 w-9 sm:h-10 sm:w-10"
+            onClick={toggleDarkMode}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            className="rounded-xl"
           >
-            {isDark ? <Sun className="h-4 w-4 sm:h-5 sm:w-5" /> : <Moon className="h-4 w-4 sm:h-5 sm:w-5" />}
+            {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
           </Button>
 
           {isAuthenticated ? (
-            <Button 
-              variant="ghost" 
-              onClick={handleLogout} 
-              disabled={loading}
-              className="text-xs sm:text-sm px-2 sm:px-4"
-            >
-              <LogOut className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
-              <span className="hidden xs:inline">Logout</span>
-            </Button>
+            <UserAvatar />
           ) : (
-            <Button 
-              variant="gradient" 
-              onClick={handleLogin} 
+            <Button
+              variant="gradient"
+              size="sm"
+              onClick={() => setAuthDialogOpen(true)}
               disabled={loading}
-              className="text-xs sm:text-sm px-3 sm:px-4"
+              className="rounded-xl font-semibold px-4"
             >
-              <User className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
-              Login
+              Sign In
             </Button>
           )}
         </div>

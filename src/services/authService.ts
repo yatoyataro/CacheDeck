@@ -1,215 +1,173 @@
-import { supabase } from '@/utils/supabase/client'
-import type { User, Session } from '@supabase/supabase-js'
+import { authClient } from "@/lib/auth";
 
-export interface AuthState {
-  user: User | null
-  session: Session | null
-  loading: boolean
+export interface AuthUser {
+  id: string;
+  email: string;
+  name?: string | null;
+  image?: string | null;
+  emailVerified?: boolean;
 }
 
-/**
- * Auth Service
- * Handles all authentication operations for the frontend
- */
-export class AuthService {
-  private static instance: AuthService
-  private listeners: Set<(state: AuthState) => void> = new Set()
+export interface AuthSession {
+  id?: string;
+  token?: string;
+  userId?: string;
+  expiresAt?: string | Date;
+}
+
+export interface AuthState {
+  user: AuthUser | null;
+  session: AuthSession | null;
+  loading: boolean;
+}
+
+class AuthService {
+  private static instance: AuthService;
+  private listeners = new Set<(state: AuthState) => void>();
+  private currentState: AuthState = {
+    user: null,
+    session: null,
+    loading: true,
+  };
 
   private constructor() {
-    // Listen to auth state changes
-    supabase.auth.onAuthStateChange((event, session) => {
-      console.log('Auth state changed:', event, session?.user?.email)
-      this.notifyListeners({
-        user: session?.user ?? null,
-        session: session ?? null,
-        loading: false,
-      })
-    })
+    this.refreshSession();
   }
 
   static getInstance(): AuthService {
     if (!AuthService.instance) {
-      AuthService.instance = new AuthService()
+      AuthService.instance = new AuthService();
     }
-    return AuthService.instance
+    return AuthService.instance;
   }
 
-  /**
-   * Subscribe to auth state changes
-   */
   subscribe(listener: (state: AuthState) => void): () => void {
-    this.listeners.add(listener)
-    // Return unsubscribe function
-    return () => this.listeners.delete(listener)
+    this.listeners.add(listener);
+    listener(this.currentState);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
-  private notifyListeners(state: AuthState) {
-    this.listeners.forEach(listener => listener(state))
+  private notify(next: AuthState) {
+    this.currentState = next;
+    this.listeners.forEach((fn) => fn(next));
   }
 
-  /**
-   * Get current user from Supabase session
-   */
-  async getCurrentUser(): Promise<User | null> {
+  async refreshSession(): Promise<AuthState> {
     try {
-      const { data: { user } } = await supabase.auth.getUser()
-      return user
-    } catch (error) {
-      console.error('Error getting current user:', error)
-      return null
+      const res = (await authClient.getSession({ query: {} })) as any;
+      const user = res?.data?.user ?? null;
+      const session = res?.data?.session ?? null;
+      const state: AuthState = { user, session, loading: false };
+      this.notify(state);
+      return state;
+    } catch {
+      const state: AuthState = { user: null, session: null, loading: false };
+      this.notify(state);
+      return state;
     }
   }
 
-  /**
-   * Get current session
-   */
-  async getSession(): Promise<Session | null> {
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      return session
-    } catch (error) {
-      console.error('Error getting session:', error)
-      return null
-    }
+  async getSession(): Promise<AuthSession | null> {
+    const state = await this.refreshSession();
+    return state.session;
   }
 
-  /**
-   * Sign in with email and password
-   */
-  async signIn(email: string, password: string): Promise<{ user: User | null; error: Error | null }> {
+  async getCurrentUser(): Promise<AuthUser | null> {
+    const state = await this.refreshSession();
+    return state.user;
+  }
+
+  async signIn(
+    email: string,
+    password: string
+  ): Promise<{ user: AuthUser | null; error: Error | null }> {
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const res = (await authClient.signIn.email({
         email,
         password,
-      })
+      })) as any;
 
-      if (error) {
-        return { user: null, error }
+      if (res?.error) {
+        return {
+          user: null,
+          error: new Error(res.error.message || "Invalid email or password"),
+        };
       }
 
-      return { user: data.user, error: null }
-    } catch (error) {
-      console.error('Error signing in:', error)
-      return { user: null, error: error as Error }
+      const state = await this.refreshSession();
+      return { user: state.user ?? res?.data?.user ?? null, error: null };
+    } catch (err) {
+      return {
+        user: null,
+        error: err instanceof Error ? err : new Error("Sign in failed"),
+      };
     }
   }
 
-  /**
-   * Sign up with email and password
-   */
-  async signUp(email: string, password: string, displayName?: string): Promise<{ user: User | null; error: Error | null }> {
+  async signUp(
+    email: string,
+    password: string,
+    displayName?: string
+  ): Promise<{ user: AuthUser | null; error: Error | null }> {
     try {
-      const { data, error } = await supabase.auth.signUp({
+      const fallbackName = displayName?.trim() || email.split("@")[0] || "Learner";
+      const res = (await authClient.signUp.email({
         email,
         password,
-        options: {
-          data: {
-            display_name: displayName || null,
-          },
-        },
-      })
+        name: fallbackName,
+      })) as any;
 
-      if (error) {
-        return { user: null, error }
+      if (res?.error) {
+        return {
+          user: null,
+          error: new Error(res.error.message || "Could not create account"),
+        };
       }
 
-      return { user: data.user, error: null }
-    } catch (error) {
-      console.error('Error signing up:', error)
-      return { user: null, error: error as Error }
+      const state = await this.refreshSession();
+      return { user: state.user ?? res?.data?.user ?? null, error: null };
+    } catch (err) {
+      return {
+        user: null,
+        error: err instanceof Error ? err : new Error("Sign up failed"),
+      };
     }
   }
 
-  /**
-   * Sign out current user
-   */
-  async signOut(): Promise<{ error: Error | null }> {
-    try {
-      const { error } = await supabase.auth.signOut()
-      
-      if (error) {
-        return { error }
-      }
-
-      return { error: null }
-    } catch (error) {
-      console.error('Error signing out:', error)
-      return { error: error as Error }
-    }
-  }
-
-  /**
-   * Sign in with magic link (passwordless)
-   */
-  async signInWithMagicLink(email: string): Promise<{ error: Error | null }> {
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email,
-        options: {
-          emailRedirectTo: `${window.location.origin}`,
-        },
-      })
-
-      if (error) {
-        return { error }
-      }
-
-      return { error: null }
-    } catch (error) {
-      console.error('Error sending magic link:', error)
-      return { error: error as Error }
-    }
-  }
-
-  /**
-   * Sign in with Google OAuth
-   */
   async signInWithGoogle(): Promise<{ error: Error | null }> {
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}`,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
-        },
-      })
+      const callbackURL = `${window.location.origin}/auth/callback`;
+      const res = (await authClient.signIn.social({
+        provider: "google",
+        callbackURL,
+      })) as any;
 
-      if (error) {
-        return { error }
+      if (res?.error) {
+        return {
+          error: new Error(res.error.message || "Google sign-in failed"),
+        };
       }
-
-      return { error: null }
-    } catch (error) {
-      console.error('Error signing in with Google:', error)
-      return { error: error as Error }
+      return { error: null };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err : new Error("Google sign-in failed"),
+      };
     }
   }
 
-  /**
-   * Sign in with Google ID Token (for Google One-Tap)
-   */
-  async signInWithGoogleIdToken(token: string, nonce?: string): Promise<{ user: User | null; error: Error | null }> {
+  async signOut(): Promise<{ error: Error | null }> {
     try {
-      const { data, error } = await supabase.auth.signInWithIdToken({
-        provider: 'google',
-        token,
-        nonce,
-      })
-
-      if (error) {
-        return { user: null, error }
-      }
-
-      return { user: data.user, error: null }
-    } catch (error) {
-      console.error('Error signing in with Google ID token:', error)
-      return { user: null, error: error as Error }
+      await authClient.signOut({});
+      this.notify({ user: null, session: null, loading: false });
+      return { error: null };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err : new Error("Sign out failed"),
+      };
     }
   }
 }
 
-// Export singleton instance
-export const authService = AuthService.getInstance()
+export const authService = AuthService.getInstance();

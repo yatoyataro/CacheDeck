@@ -1,90 +1,86 @@
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import { BottomNavigation } from "@/components/mobile/BottomNavigation";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Upload, BookOpen, Calendar, PackageOpen, Users, UserCircle } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
-import { useState, useEffect } from "react";
-import { getUserDecks, type DeckWithCardCount } from "@/services/deckService";
-import { getSharedDecks, type SharedDeck } from "@/services/sharingService";
-import { useToast } from "@/hooks/use-toast";
 import { UserStatsOverview } from "@/components/stats/UserStatsOverview";
 import { ShareButton } from "@/components/ShareButton";
-import { supabase } from "@/utils/supabase/client";
+import { AuthDialog } from "@/components/AuthDialog";
+import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
+import { getUserDecks, type DeckWithCardCount } from "@/services/deckService";
+import { getSharedDecks, type SharedDeck } from "@/services/sharingService";
+import { getProfile } from "@/services/profileService";
+import {
+  Brain,
+  Lightning,
+  ShareNetwork,
+  Sparkle,
+  Cards,
+  ClockCountdown,
+} from "@phosphor-icons/react";
+import {
+  Upload,
+  BookOpen,
+  Calendar,
+  PackageOpen,
+  Users,
+  UserCircle,
+  Search,
+  RotateCw,
+  ArrowRight,
+} from "lucide-react";
+
+const SAMPLE_CARDS = [
+  {
+    tag: "Spaced Repetition",
+    question: "Why does SM-2 increase intervals exponentially after consecutive recalls?",
+    answer: "Each successful recall strengthens memory consolidation, lengthening the forgetting curve.",
+    explanation: "Reviewing right before you forget maximizes retention per minute spent studying.",
+  },
+  {
+    tag: "NVIDIA NIM AI",
+    question: "How does LarahCacheDeck keep multiple-choice distractors challenging?",
+    answer: "It enforces length parity, plausible misconceptions, and server-side option shuffling.",
+    explanation: "No 'all of the above' giveaways or longest-answer bias.",
+  },
+  {
+    tag: "Active Recall",
+    question: "What happens when a card drops below 50% accuracy after 3+ attempts?",
+    answer: "LarahCacheDeck automatically flags it so you can drill weak spots in Flagged-Only mode.",
+    explanation: "Manual flagging is also available anytime with a single click.",
+  },
+];
 
 const Dashboard = () => {
   const navigate = useNavigate();
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const { toast } = useToast();
+
   const [decks, setDecks] = useState<DeckWithCardCount[]>([]);
   const [sharedDecks, setSharedDecks] = useState<SharedDeck[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<string>("my-decks");
+  const [activeTab, setActiveTab] = useState("my-decks");
+  const [displayName, setDisplayName] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [authOpen, setAuthOpen] = useState(false);
 
-  // Handle OAuth callback
-  useEffect(() => {
-    const handleOAuthCallback = async () => {
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get('code');
-      
-      if (code) {
-        try {
-          // Check if we already have a session (Supabase might have auto-exchanged)
-          const { data: { session: existingSession } } = await supabase.auth.getSession();
-          
-          if (existingSession) {
-            // Session already exists, just show success message
-            toast({
-              title: "Welcome!",
-              description: "You have successfully signed in with Google.",
-            });
-          } else {
-            // No session yet, try to exchange the code
-            const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-            
-            if (error) {
-              console.error('OAuth callback error:', error);
-              toast({
-                title: "Authentication failed",
-                description: error.message,
-                variant: "destructive",
-              });
-            } else if (data.session) {
-              toast({
-                title: "Welcome!",
-                description: "You have successfully signed in with Google.",
-              });
-            }
-          }
-        } catch (err: any) {
-          console.error('OAuth exchange error:', err);
-          toast({
-            title: "Error",
-            description: "An unexpected error occurred during sign in.",
-            variant: "destructive",
-          });
-        } finally {
-          // Clean up URL by removing the code parameter
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
-      }
-    };
-
-    handleOAuthCallback();
-  }, [toast]);
+  // Interactive landing sample card state
+  const [sampleIndex, setSampleIndex] = useState(0);
+  const [sampleFlipped, setSampleFlipped] = useState(false);
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
-      loadDecks();
-      loadSharedDecks();
-      
-      // Check if there's a pending share token from SharedDeck page
-      const pendingToken = localStorage.getItem('pending_share_token');
+      loadAll();
+      const pendingToken = localStorage.getItem("pending_share_token");
       if (pendingToken) {
-        localStorage.removeItem('pending_share_token');
-        // Redirect to the share page now that user is authenticated
+        localStorage.removeItem("pending_share_token");
         navigate(`/shared/${pendingToken}`);
       }
     } else if (!authLoading && !isAuthenticated) {
@@ -94,16 +90,22 @@ const Dashboard = () => {
     }
   }, [isAuthenticated, authLoading]);
 
-  const loadDecks = async () => {
+  const loadAll = async () => {
     try {
       setLoading(true);
-      const userDecks = await getUserDecks();
+      const [userDecks, shared, profile] = await Promise.all([
+        getUserDecks(),
+        getSharedDecks().catch(() => []),
+        getProfile().catch(() => null),
+      ]);
       setDecks(userDecks);
-    } catch (error) {
-      console.error('Error loading decks:', error);
+      setSharedDecks(shared);
+      if (profile?.display_name) setDisplayName(profile.display_name);
+    } catch (err) {
+      console.error("Error loading dashboard:", err);
       toast({
-        title: "Error loading decks",
-        description: "Failed to load your decks. Please try again.",
+        title: "Could not load decks",
+        description: err instanceof Error ? err.message : "Please try refreshing.",
         variant: "destructive",
       });
     } finally {
@@ -111,213 +113,408 @@ const Dashboard = () => {
     }
   };
 
-  const loadSharedDecks = async () => {
-    try {
-      const shared = await getSharedDecks();
-      setSharedDecks(shared);
-    } catch (error) {
-      console.error('Error loading shared decks:', error);
-    }
-  };
+  const filteredDecks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return decks;
+    return decks.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.description || "").toLowerCase().includes(q)
+    );
+  }, [decks, searchQuery]);
 
-  const renderEmptyState = () => (
-    <div className="flex flex-col items-center justify-center py-12 sm:py-16 px-4">
-      <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-primary/10 flex items-center justify-center mb-4 sm:mb-6">
-        <PackageOpen className="h-10 w-10 sm:h-12 sm:w-12 text-primary" />
-      </div>
-      <h3 className="text-xl sm:text-2xl font-bold mb-2 text-center">No Decks Yet</h3>
-      <p className="text-muted-foreground text-center max-w-md mb-4 sm:mb-6 text-sm sm:text-base px-2">
-        You haven't created any flashcard decks yet. Get started by uploading your first deck!
-      </p>
-      <Button 
-        variant="gradient" 
-        size="lg"
-        onClick={() => navigate("/upload")}
-        className="w-full sm:w-auto"
-      >
-        <Upload className="h-4 w-4 sm:h-5 sm:w-5 mr-2" />
-        Upload Your First Deck
-      </Button>
-    </div>
+  const totalDue = useMemo(
+    () => decks.reduce((acc, d) => acc + (d.due_count || 0), 0),
+    [decks]
   );
 
-  const renderLoginPrompt = () => (
-    <div className="flex flex-col items-center justify-center py-12 sm:py-16 px-4">
-      <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-primary/10 flex items-center justify-center mb-4 sm:mb-6">
-        <BookOpen className="h-10 w-10 sm:h-12 sm:w-12 text-primary" />
+  const sample = SAMPLE_CARDS[sampleIndex];
+
+  if (!authLoading && !isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col">
+        <Header />
+
+        <main className="flex-1">
+          {/* Hero Section */}
+          <section className="container mx-auto px-4 md:px-6 py-12 md:py-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+              <div className="lg:col-span-6 space-y-6">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-secondary text-secondary-foreground text-xs font-medium">
+                  <Sparkle weight="duotone" className="w-4 h-4 text-primary" />
+                  Powered by NVIDIA NIM &amp; Neon Serverless
+                </div>
+
+                <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.08]">
+                  Turn any notes into{" "}
+                  <span className="text-primary">sticky flashcards</span> in seconds.
+                </h1>
+
+                <p className="text-base sm:text-lg text-muted-foreground max-w-xl leading-relaxed">
+                  Upload a PDF, DOCX, or raw lecture notes. LarahCacheDeck extracts clean concepts,
+                  generates balanced quizzes and explanations, and schedules reviews with SM-2 spaced repetition.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <Button
+                    variant="gradient"
+                    size="lg"
+                    onClick={() => setAuthOpen(true)}
+                    className="rounded-xl px-6 font-semibold"
+                  >
+                    Start Studying Free
+                    <ArrowRight className="w-4 h-4 ml-1" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={() => setSampleFlipped((v) => !v)}
+                    className="rounded-xl"
+                  >
+                    <RotateCw className="w-4 h-4 mr-2" />
+                    Flip Sample Card
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-4 pt-4 border-t border-border/70 max-w-md">
+                  <div>
+                    <p className="font-display font-bold text-xl">3 NIM</p>
+                    <p className="text-xs text-muted-foreground">AI Model Presets</p>
+                  </div>
+                  <div>
+                    <p className="font-display font-bold text-xl">SM-2</p>
+                    <p className="text-xs text-muted-foreground">Spaced Repetition</p>
+                  </div>
+                  <div>
+                    <p className="font-display font-bold text-xl">1-Click</p>
+                    <p className="text-xs text-muted-foreground">Deck Sharing</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Live 3D Sample Flashcard */}
+              <div className="lg:col-span-6">
+                <div className="relative max-w-lg mx-auto">
+                  <div
+                    className="flip-card cursor-pointer select-none"
+                    onClick={() => setSampleFlipped((v) => !v)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === " " || e.key === "Enter") {
+                        e.preventDefault();
+                        setSampleFlipped((v) => !v);
+                      }
+                    }}
+                    aria-label="Interactive sample flashcard"
+                  >
+                    <div className={`flip-card-inner ${sampleFlipped ? "flipped" : ""}`}>
+                      <Card className="flip-card-front gradient-card shadow-card-hover border border-border p-7 flex flex-col justify-between">
+                        <div className="flex items-center justify-between">
+                          <Badge variant="secondary" className="font-mono text-xs">
+                            {sample.tag}
+                          </Badge>
+                          <span className="text-xs font-mono text-muted-foreground">
+                            {sampleIndex + 1} / {SAMPLE_CARDS.length}
+                          </span>
+                        </div>
+                        <h2 className="text-xl sm:text-2xl font-bold leading-snug text-center px-2">
+                          {sample.question}
+                        </h2>
+                        <p className="text-xs text-muted-foreground text-center inline-flex items-center justify-center gap-1.5">
+                          <RotateCw className="w-3.5 h-3.5" />
+                          Click card to reveal answer
+                        </p>
+                      </Card>
+
+                      <Card className="flip-card-back gradient-primary shadow-card-hover p-7 flex flex-col justify-between text-white">
+                        <div className="flex items-center justify-between">
+                          <Badge className="bg-white/20 text-white border-0 font-mono text-xs">
+                            Answer
+                          </Badge>
+                          <span className="text-xs font-mono text-white/80">SM-2 Ready</span>
+                        </div>
+                        <div className="space-y-3 text-center">
+                          <p className="text-lg sm:text-xl font-semibold leading-snug">
+                            {sample.answer}
+                          </p>
+                          <p className="text-xs sm:text-sm text-white/90 bg-black/15 rounded-xl p-3">
+                            {sample.explanation}
+                          </p>
+                        </div>
+                        <p className="text-xs text-white/80 text-center">Click to flip back</p>
+                      </Card>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-2 mt-4">
+                    {SAMPLE_CARDS.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        aria-label={`Show sample card ${idx + 1}`}
+                        onClick={() => {
+                          setSampleFlipped(false);
+                          setSampleIndex(idx);
+                        }}
+                        className={`h-2 rounded-full transition-all ${
+                          idx === sampleIndex ? "w-7 bg-primary" : "w-2 bg-muted-foreground/30"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Feature Bento */}
+          <section className="border-t border-border/70 bg-card/40 py-14">
+            <div className="container mx-auto px-4 md:px-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5">
+                  <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-4">
+                    <Brain weight="duotone" className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-lg font-bold mb-2">NVIDIA NIM Generation</h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    Choose Balanced (GLM-5.3 Flash), Fast (Nemotron 3.5 Lightning), or Deep (Nemotron 3 Ultra) for PDFs, DOCX, Markdown, and pasted notes.
+                  </p>
+                </Card>
+
+                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5">
+                  <div className="w-11 h-11 rounded-xl bg-accent/15 text-accent flex items-center justify-center mb-4">
+                    <ClockCountdown weight="duotone" className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-lg font-bold mb-2">SM-2 Spaced Repetition</h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    Rate cards Again, Hard, Good, or Easy. Problem cards under 50% accuracy auto-flag so you focus right where it counts.
+                  </p>
+                </Card>
+
+                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
+                    <ShareNetwork weight="duotone" className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-lg font-bold mb-2">Share &amp; Export Anywhere</h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    Share read-only study links with classmates while keeping your own stats private, or import/export JSON, CSV, and Anki TSV decks.
+                  </p>
+                </Card>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <Footer />
+        <AuthDialog open={authOpen} onOpenChange={setAuthOpen} />
       </div>
-      <h3 className="text-xl sm:text-2xl font-bold mb-2 text-center">Welcome to LarahBigDeck</h3>
-      <p className="text-muted-foreground text-center max-w-md mb-4 sm:mb-6 text-sm sm:text-base px-2">
-        Please log in to view and manage your flashcard decks.
-      </p>
-    </div>
-  );
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <Header />
-      
-      <main className="container mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 flex-1">
-        <div className="mb-6 sm:mb-8">
-          <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-2">
-            {isAuthenticated && user ? `Welcome back, ${user.email?.split('@')[0]}!` : 'My Decks'}
-          </h2>
-          <p className="text-muted-foreground text-sm sm:text-base">
-            {isAuthenticated 
-              ? 'Select a deck to start studying or create a new one'
-              : 'Log in to access your flashcard decks'}
-          </p>
+
+      <main className="container mx-auto px-4 md:px-6 py-6 md:py-8 flex-1 space-y-8">
+        {/* Top Greeting & Quick Actions */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold">
+              Welcome back, {displayName || user?.name || user?.email?.split("@")[0] || "Learner"}
+            </h1>
+            <p className="text-muted-foreground text-sm sm:text-base mt-1">
+              {totalDue > 0
+                ? `You have ${totalDue} card${totalDue === 1 ? "" : "s"} due for spaced-repetition review.`
+                : "Your study cache is warmed up. Pick a deck or generate a new one."}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            <Button
+              variant="gradient"
+              onClick={() => navigate("/upload")}
+              className="rounded-xl font-semibold"
+            >
+              <Upload className="h-4 w-4 mr-2" />
+              Create / Upload Deck
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => navigate("/decks")}
+              className="rounded-xl"
+            >
+              <Cards className="h-4 w-4 mr-2" />
+              Manage Decks
+            </Button>
+          </div>
         </div>
 
-        {!isAuthenticated && !authLoading && renderLoginPrompt()}
+        {/* User Stats */}
+        <UserStatsOverview />
 
-        {isAuthenticated && (
-          <>
-            {/* User Statistics Overview */}
-            <div className="mb-6 sm:mb-8">
-              <UserStatsOverview />
+        {/* Decks Section */}
+        <section className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <Tabs value={activeTab} onValueChange={setActiveTab}>
+              <TabsList>
+                <TabsTrigger value="my-decks" className="gap-2">
+                  <BookOpen className="h-4 w-4" />
+                  My Decks ({decks.length})
+                </TabsTrigger>
+                <TabsTrigger value="shared" className="gap-2">
+                  <Users className="h-4 w-4" />
+                  Shared ({sharedDecks.length})
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search decks..."
+                className="pl-9 rounded-xl"
+              />
             </div>
+          </div>
 
-            <div className="mb-4 sm:mb-6">
-              <Button 
-                variant="gradient" 
-                size="lg"
-                onClick={() => navigate("/upload")}
-                className="w-full sm:w-auto"
-              >
-                <Upload className="h-4 w-4 sm:h-5 sm:w-5 mr-2" />
-                Upload New Deck
-              </Button>
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[...Array(3)].map((_, i) => (
+                <Card key={i} className="p-6 h-48 animate-pulse bg-muted/40" />
+              ))}
             </div>
-
-            {loading ? (
-              <div className="flex items-center justify-center py-12 sm:py-16">
-                <div className="text-center">
-                  <div className="animate-spin rounded-full h-10 w-10 sm:h-12 sm:w-12 border-b-2 border-primary mx-auto mb-3 sm:mb-4"></div>
-                  <p className="text-muted-foreground text-sm sm:text-base">Loading your decks...</p>
+          ) : activeTab === "my-decks" ? (
+            filteredDecks.length === 0 ? (
+              <Card className="p-12 text-center gradient-card">
+                <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-4">
+                  <PackageOpen className="h-8 w-8" />
                 </div>
-              </div>
+                <h2 className="text-xl font-bold mb-2">
+                  {searchQuery ? "No matching decks" : "No decks yet"}
+                </h2>
+                <p className="text-sm text-muted-foreground max-w-md mx-auto mb-6">
+                  {searchQuery
+                    ? "Try a different search term."
+                    : "Upload a PDF, DOCX, Markdown file, or paste your notes to generate your first deck."}
+                </p>
+                {!searchQuery && (
+                  <Button variant="gradient" onClick={() => navigate("/upload")} className="rounded-xl">
+                    <Upload className="h-4 w-4 mr-2" />
+                    Create Your First Deck
+                  </Button>
+                )}
+              </Card>
             ) : (
-              <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                <TabsList className="grid w-full max-w-md grid-cols-2 mb-6">
-                  <TabsTrigger value="my-decks" className="flex items-center gap-2">
-                    <BookOpen className="h-4 w-4" />
-                    My Decks ({decks.length})
-                  </TabsTrigger>
-                  <TabsTrigger value="shared" className="flex items-center gap-2">
-                    <Users className="h-4 w-4" />
-                    Shared ({sharedDecks.length})
-                  </TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="my-decks">
-                  {decks.length === 0 ? (
-                    renderEmptyState()
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 md:gap-6">
-                      {decks.map((deck) => (
-                        <Card
-                          key={deck.id}
-                          className="p-4 sm:p-5 md:p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth group"
-                        >
-                          <div 
-                            className="cursor-pointer"
-                            onClick={() => navigate(`/study/${deck.id}`)}
-                          >
-                            <div className="flex items-start justify-between mb-3 sm:mb-4">
-                              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg gradient-primary flex items-center justify-center shadow-card group-hover:scale-110 transition-smooth">
-                                <BookOpen className="h-5 w-5 sm:h-6 sm:w-6 text-primary-foreground" />
-                              </div>
-                              <div className="flex items-center gap-1 text-xs sm:text-sm text-muted-foreground">
-                                <Calendar className="h-3 w-3 sm:h-4 sm:w-4" />
-                                <span className="hidden sm:inline">{new Date(deck.created_at).toLocaleDateString()}</span>
-                                <span className="sm:hidden">{new Date(deck.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
-                              </div>
-                            </div>
-
-                            <h3 className="text-base sm:text-lg md:text-xl font-semibold mb-2 group-hover:text-primary transition-smooth line-clamp-2">
-                              {deck.name}
-                            </h3>
-                            <p className="text-muted-foreground text-xs sm:text-sm mb-3 sm:mb-4 line-clamp-2">
-                              {deck.description || 'No description'}
-                            </p>
-
-                            <div className="flex items-center justify-between pt-3 sm:pt-4 border-t border-border">
-                              <span className="text-xs sm:text-sm font-medium">
-                                {deck.card_count} {deck.card_count === 1 ? 'card' : 'cards'}
-                              </span>
-                              <span className="text-xs sm:text-sm text-primary font-medium group-hover:underline">
-                                Study →
-                              </span>
-                            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {filteredDecks.map((deck) => {
+                  const pct =
+                    deck.card_count > 0
+                      ? Math.round(((deck.mastered_count || 0) / deck.card_count) * 100)
+                      : 0;
+                  return (
+                    <Card
+                      key={deck.id}
+                      onClick={() => navigate(`/study/${deck.id}`)}
+                      className="p-5 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="w-10 h-10 rounded-xl gradient-primary flex items-center justify-center text-white shadow-sm">
+                            <Lightning weight="duotone" className="w-5 h-5" />
                           </div>
-
-                          {/* Share button - prevent click propagation */}
-                          <div className="mt-3 pt-3 border-t border-border" onClick={(e) => e.stopPropagation()}>
-                            <ShareButton deckId={deck.id} deckName={deck.name} />
+                          <div className="flex items-center gap-1.5">
+                            {(deck.due_count || 0) > 0 && (
+                              <Badge variant="secondary" className="text-[11px] font-mono">
+                                {deck.due_count} due
+                              </Badge>
+                            )}
+                            <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5" />
+                              {new Date(deck.created_at).toLocaleDateString()}
+                            </span>
                           </div>
-                        </Card>
-                      ))}
-                    </div>
-                  )}
-                </TabsContent>
+                        </div>
 
-                <TabsContent value="shared">
-                  {sharedDecks.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-12 sm:py-16 px-4">
-                      <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-primary/10 flex items-center justify-center mb-4 sm:mb-6">
-                        <Users className="h-10 w-10 sm:h-12 sm:w-12 text-primary" />
-                      </div>
-                      <h3 className="text-xl sm:text-2xl font-bold mb-2 text-center">No Shared Decks</h3>
-                      <p className="text-muted-foreground text-center max-w-md text-sm sm:text-base px-2">
-                        When someone shares a deck with you, it will appear here.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 md:gap-6">
-                      {sharedDecks.map((deck) => (
-                        <Card
-                          key={deck.deck_id}
-                          className="p-4 sm:p-5 md:p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth cursor-pointer group active:scale-95 sm:active:scale-100"
-                          onClick={() => navigate(`/study/${deck.deck_id}`)}
-                        >
-                          <div className="flex items-start justify-between mb-3 sm:mb-4">
-                            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg gradient-primary flex items-center justify-center shadow-card group-hover:scale-110 transition-smooth">
-                              <Users className="h-5 w-5 sm:h-6 sm:w-6 text-primary-foreground" />
-                            </div>
-                            <div className="flex items-center gap-1 text-xs sm:text-sm text-muted-foreground">
-                              <UserCircle className="h-3 w-3 sm:h-4 sm:w-4" />
-                              <span className="truncate max-w-[100px]">{deck.owner_name}</span>
-                            </div>
-                          </div>
-
-                          <h3 className="text-base sm:text-lg md:text-xl font-semibold mb-2 group-hover:text-primary transition-smooth line-clamp-2">
-                            {deck.deck_name}
-                          </h3>
-                          <p className="text-muted-foreground text-xs sm:text-sm mb-3 sm:mb-4 line-clamp-2">
-                            {deck.deck_description || 'No description'}
+                        <div>
+                          <h3 className="font-bold text-lg line-clamp-1">{deck.name}</h3>
+                          <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2 mt-1">
+                            {deck.description || "No description"}
                           </p>
+                        </div>
 
-                          <div className="flex items-center justify-between pt-3 sm:pt-4 border-t border-border">
-                            <span className="text-xs sm:text-sm font-medium">
-                              {deck.card_count} {deck.card_count === 1 ? 'card' : 'cards'}
-                            </span>
-                            <span className="text-xs sm:text-sm text-primary font-medium group-hover:underline">
-                              Study →
-                            </span>
+                        <div className="space-y-1.5">
+                          <div className="flex justify-between text-xs text-muted-foreground">
+                            <span>{deck.card_count} cards</span>
+                            <span>{pct}% mastered</span>
                           </div>
-                        </Card>
-                      ))}
+                          <Progress value={pct} className="h-1.5" />
+                        </div>
+                      </div>
+
+                      <div
+                        className="pt-3 border-t border-border flex items-center justify-between"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <ShareButton deckId={deck.id} deckName={deck.name} />
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => navigate(`/study/${deck.id}`)}
+                          className="text-primary font-semibold"
+                        >
+                          Study →
+                        </Button>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )
+          ) : sharedDecks.length === 0 ? (
+            <Card className="p-12 text-center gradient-card">
+              <Users className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
+              <h2 className="text-lg font-bold mb-1">No shared decks yet</h2>
+              <p className="text-sm text-muted-foreground">
+                When someone shares a LarahCacheDeck link with you, it will appear here.
+              </p>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {sharedDecks.map((deck) => (
+                <Card
+                  key={deck.deck_id}
+                  onClick={() => navigate(`/study/${deck.deck_id}`)}
+                  className="p-5 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Badge variant="outline" className="text-xs">Shared Deck</Badge>
+                      <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                        <UserCircle className="w-3.5 h-3.5" />
+                        {deck.owner_name}
+                      </span>
                     </div>
-                  )}
-                </TabsContent>
-              </Tabs>
-            )}
-          </>
-        )}
+                    <h3 className="font-bold text-lg line-clamp-1">{deck.deck_name}</h3>
+                    <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2">
+                      {deck.deck_description || "No description"}
+                    </p>
+                  </div>
+                  <div className="pt-3 border-t border-border flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">{deck.card_count} cards</span>
+                    <span className="text-primary font-semibold">Study →</span>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
 
       <Footer />
+      <BottomNavigation />
     </div>
   );
 };
