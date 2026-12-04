@@ -4,6 +4,8 @@ import {
   classifyNimError,
   NIM_MODELS,
   parseAndValidateCards,
+  salvageCardObjects,
+  splitForGeneration,
 } from "../server/ai/nim";
 import { cleanExtractedText, chunkDocumentText } from "../server/ai/extractText";
 
@@ -40,6 +42,50 @@ describe("AI pipeline", () => {
     expect(cards[0].tags).toEqual(["algorithms", "search"]);
   });
 
+  it("repairs trailing commas and salvages valid cards from truncated or partially broken JSON", () => {
+    const withTrailingComma = `{
+      "flashcards": [
+        {
+          "question": "What does fork() return to the parent process?",
+          "answer": "The child's PID",
+          "explanation": "fork() returns 0 to the child and the child PID to the parent.",
+          "type": "multiple_choice",
+          "options": ["The child's PID", "0", "-1", "The parent's PID"],
+          "tags": ["os"],
+        },
+      ]
+    }`;
+    const repairedCards = parseAndValidateCards(withTrailingComma);
+    expect(repairedCards).toHaveLength(1);
+    expect(repairedCards[0].answer).toBe("The child's PID");
+
+    const truncatedWithBraces = `{
+      "flashcards": [
+        {
+          "question": "What does C block { return 0; } represent in main()?",
+          "answer": "Normal process termination",
+          "explanation": "Returning 0 signals success to the parent.",
+          "type": "multiple_choice",
+          "options": ["Normal process termination", "Segmentation fault", "Page fault", "Deadlock"],
+          "tags": ["c", "os"]
+        },
+        {
+          "question": "What is Belady's anomaly?",
+          "answer": "More frames causing more page faults in FIFO",
+          "explanation": "FIFO is not a stack algorithm.",
+          "type": "multiple_choice",
+          "options": ["More frames causing more page faults in FIFO", "Thrashing", "Starvation", "Internal fragmentation"],
+          "tags": ["memory"]
+        },
+        {
+          "question": "Incomplete third card cut off mid-generation",
+          "answer": "Truncated`;
+
+    expect(salvageCardObjects(truncatedWithBraces)).toHaveLength(2);
+    const salvagedCards = parseAndValidateCards(truncatedWithBraces);
+    expect(salvagedCards).toHaveLength(2);
+  });
+
   it("throws on malformed or empty card payloads", () => {
     expect(() => parseAndValidateCards("not json at all")).toThrow();
     expect(() => parseAndValidateCards(JSON.stringify({ flashcards: [] }))).toThrow(
@@ -58,9 +104,13 @@ describe("AI pipeline", () => {
     expect(cleaned).toContain("algorithm");
   });
 
-  it("keeps up to 45,000 chars in a single pass and caps chunks at 2", () => {
-    const mediumText = "Word ".repeat(8000); // ~40,000 chars
-    expect(chunkDocumentText(mediumText, 45_000, 2)).toHaveLength(1);
+  it("keeps <=15 card docs in 1 chunk and splits >=16 card docs into 2 balanced halves", () => {
+    const mediumText = Array.from({ length: 10 }, (_, i) => `Section ${i}: ${"Word ".repeat(400)}`).join("\n\n");
+    expect(splitForGeneration(mediumText, 10)).toHaveLength(1);
+    const splitLargeCount = splitForGeneration(mediumText, 20);
+    expect(splitLargeCount).toHaveLength(2);
+    expect(splitLargeCount[0].length).toBeGreaterThan(500);
+    expect(splitLargeCount[1].length).toBeGreaterThan(500);
 
     const longText = Array.from(
       { length: 10 },
@@ -80,11 +130,21 @@ describe("AI pipeline", () => {
     expect(buildModelChain("deep")).toEqual([NIM_MODELS.deep, NIM_MODELS.fast]);
   });
 
-  it("classifies timeout, auth, and rate limit NIM errors cleanly", () => {
-    const timeoutErr = classifyNimError(Object.assign(new Error("Request timed out"), { name: "AbortError" }));
-    expect(timeoutErr.status).toBe(504);
-    expect(timeoutErr.code).toBe("AI_TIMEOUT");
-    expect(timeoutErr.retryable).toBe(true);
+  it("classifies timeout, auth, and rate limit NIM errors with preset-aware advice", () => {
+    const timeoutFast = classifyNimError(
+      Object.assign(new Error("Request timed out"), { name: "AbortError" }),
+      "fast"
+    );
+    expect(timeoutFast.status).toBe(504);
+    expect(timeoutFast.code).toBe("AI_TIMEOUT");
+    expect(timeoutFast.message).toContain("fewer cards");
+    expect(timeoutFast.message).not.toContain("use the Fast preset");
+
+    const timeoutBalanced = classifyNimError(
+      Object.assign(new Error("Request timed out"), { name: "AbortError" }),
+      "balanced"
+    );
+    expect(timeoutBalanced.message).toContain("Fast preset");
 
     const authErr = classifyNimError(Object.assign(new Error("Unauthorized"), { status: 401 }));
     expect(authErr.status).toBe(502);

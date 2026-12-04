@@ -16,6 +16,30 @@ export const NIM_MODELS: Record<NimModelPreset, string> = {
   deep: "nvidia/nemotron-3-ultra-550b-a55b",
 };
 
+const FLASHCARDS_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    flashcards: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          question: { type: "string" },
+          answer: { type: "string" },
+          explanation: { type: "string" },
+          type: { type: "string", enum: ["multiple_choice", "flashcard"] },
+          options: { type: "array", items: { type: "string" } },
+          tags: { type: "array", items: { type: "string" } },
+        },
+        required: ["question", "answer", "explanation", "type", "options", "tags"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["flashcards"],
+  additionalProperties: false,
+} as const;
+
 export interface GeneratedCard {
   question: string;
   answer: string;
@@ -54,6 +78,72 @@ function shuffleWithCrypto<T>(items: T[]): T[] {
   return arr;
 }
 
+function repairJsonText(text: string): string {
+  // Remove trailing commas before } or ] and strip ASCII control chars (except \n, \r, \t)
+  return text
+    .replace(/,\s*([}\]])/g, "$1")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ");
+}
+
+/**
+ * Scan a potentially truncated or partially malformed JSON string for complete,
+ * valid card objects inside the array so one syntax glitch never discards 19 good cards.
+ */
+export function salvageCardObjects(rawJson: string): z.infer<typeof rawCardSchema>[] {
+  const arrStart = rawJson.indexOf("[");
+  if (arrStart === -1) return [];
+
+  const salvaged: z.infer<typeof rawCardSchema>[] = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = arrStart + 1; i < rawJson.length; i++) {
+    const ch = rawJson[i];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && objStart !== -1) {
+          const slice = rawJson.slice(objStart, i + 1);
+          objStart = -1;
+          try {
+            const candidate = JSON.parse(repairJsonText(slice));
+            const parsed = rawCardSchema.safeParse(candidate);
+            if (parsed.success) {
+              salvaged.push(parsed.data);
+            }
+          } catch {
+            // Skip malformed individual card object and continue scanning
+          }
+        }
+      }
+    }
+  }
+
+  return salvaged;
+}
+
 /**
  * Strip <think>...</think> reasoning traces, markdown fences, and parse/validate
  * generated cards. Shuffles MCQ options server-side and computes exact correct_option_index.
@@ -78,18 +168,51 @@ export function parseAndValidateCards(rawText: string): GeneratedCard[] {
     const endIdx = startIsObj ? cleaned.lastIndexOf("}") : cleaned.lastIndexOf("]");
     if (endIdx > startIdx) {
       cleaned = cleaned.slice(startIdx, endIdx + 1);
+    } else if (startIdx >= 0) {
+      // Truncated output before closing brace/bracket — keep from startIdx for salvage
+      cleaned = cleaned.slice(startIdx);
     }
   }
 
-  const parsed = JSON.parse(cleaned);
-  const validated = rawResponseSchema.parse(parsed);
-  const list = Array.isArray(validated)
-    ? validated
-    : "flashcards" in validated
-      ? validated.flashcards
-      : "cards" in validated
-        ? validated.cards
-        : [];
+  let list: z.infer<typeof rawCardSchema>[] | null = null;
+  let firstParseError: unknown = null;
+
+  try {
+    const parsed = JSON.parse(cleaned);
+    const validated = rawResponseSchema.parse(parsed);
+    list = Array.isArray(validated)
+      ? validated
+      : "flashcards" in validated
+        ? validated.flashcards
+        : "cards" in validated
+          ? validated.cards
+          : [];
+  } catch (err) {
+    firstParseError = err;
+    try {
+      const repaired = JSON.parse(repairJsonText(cleaned));
+      const validated = rawResponseSchema.parse(repaired);
+      list = Array.isArray(validated)
+        ? validated
+        : "flashcards" in validated
+          ? validated.flashcards
+          : "cards" in validated
+            ? validated.cards
+            : [];
+    } catch {
+      const salvaged = salvageCardObjects(cleaned);
+      if (salvaged.length > 0) {
+        logWarn("nim.json_salvaged", { salvagedCount: salvaged.length });
+        list = salvaged;
+      }
+    }
+  }
+
+  if (!list) {
+    throw firstParseError instanceof Error
+      ? firstParseError
+      : new SyntaxError("Unable to parse JSON card payload");
+  }
 
   const seenQuestions = new Set<string>();
   const cards: GeneratedCard[] = [];
@@ -165,6 +288,32 @@ export function parseAndValidateCards(rawText: string): GeneratedCard[] {
   return cards;
 }
 
+/**
+ * Split documents into 1 chunk (<=15 cards & <=45k chars) or 2 balanced halves
+ * for >=16 cards or long documents (>45k chars) so chunks run in parallel.
+ */
+export function splitForGeneration(text: string, targetCount: number): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (clean.length > 45_000) {
+    return chunkDocumentText(clean, 45_000, 2);
+  }
+  if (targetCount >= 16 && clean.length >= 1_200) {
+    const mid = Math.floor(clean.length / 2);
+    const searchStart = Math.max(0, mid - 600);
+    const searchEnd = Math.min(clean.length, mid + 600);
+    const window = clean.slice(searchStart, searchEnd);
+    let relIdx = window.indexOf("\n\n");
+    if (relIdx === -1) relIdx = window.indexOf("\n");
+    if (relIdx === -1) relIdx = window.indexOf(" ", Math.floor(window.length / 2));
+    const splitAt = relIdx !== -1 ? searchStart + relIdx : mid;
+    const first = clean.slice(0, splitAt).trim();
+    const second = clean.slice(splitAt).trim();
+    if (first && second) return [first, second];
+  }
+  return [clean];
+}
+
 export interface GenerateCardsOptions {
   text: string;
   preset?: NimModelPreset;
@@ -186,7 +335,7 @@ export function buildModelChain(preset?: NimModelPreset, envDefault?: string): s
   return Array.from(new Set(chain));
 }
 
-export function classifyNimError(err: unknown): AppError {
+export function classifyNimError(err: unknown, preset?: NimModelPreset): AppError {
   if (err instanceof AppError) {
     return err;
   }
@@ -203,7 +352,9 @@ export function classifyNimError(err: unknown): AppError {
     /timed?\s*out|aborted|timeout/i.test(message)
   ) {
     return new AppError(
-      "AI generation timed out before completing. Please retry or use the Fast preset.",
+      preset === "fast"
+        ? "AI generation timed out before completing. Please retry or try fewer cards."
+        : "AI generation timed out before completing. Please retry or use the Fast preset.",
       504,
       "AI_TIMEOUT",
       "ai_generate",
@@ -242,7 +393,9 @@ export function classifyNimError(err: unknown): AppError {
   }
 
   return new AppError(
-    "NVIDIA NIM service error. Please retry or switch to the Fast preset.",
+    preset === "fast"
+      ? "NVIDIA NIM service error. Please retry in a moment."
+      : "NVIDIA NIM service error. Please retry or switch to the Fast preset.",
     502,
     "AI_UPSTREAM_ERROR",
     "ai_generate",
@@ -258,9 +411,9 @@ function buildPrompts(
 ) {
   const styleInstruction =
     cardStyle === "flashcard"
-      ? `Create ONLY "flashcard" items (omit "options" or set "options": null).`
+      ? `Create ONLY "flashcard" items (set "options": []).`
       : cardStyle === "mixed"
-        ? `Create a balanced mix of "multiple_choice" (65%) and "flashcard" (35%) items.`
+        ? `Create a balanced mix of "multiple_choice" (65%) and "flashcard" (35%, with "options": []) items.`
         : `Create ONLY "multiple_choice" items with exactly 4 options where the FIRST option in "options" is ALWAYS the exact correct answer (the server will shuffle them).`;
 
   const difficultyInstruction =
@@ -307,6 +460,16 @@ ${chunkText}`;
 
 type NimCompletionRequest = ChatCompletionCreateParamsNonStreaming & {
   chat_template_kwargs?: { enable_thinking: boolean };
+  response_format?:
+    | { type: "json_object" }
+    | {
+        type: "json_schema";
+        json_schema: {
+          name: string;
+          strict: boolean;
+          schema: typeof FLASHCARDS_JSON_SCHEMA;
+        };
+      };
 };
 
 export async function generateCardsWithNim(
@@ -329,7 +492,7 @@ export async function generateCardsWithNim(
   const cardStyle: CardStyle = options.cardStyle || "multiple_choice";
   const requestId = options.requestId;
 
-  const chunks = chunkDocumentText(options.text, 45_000, 2);
+  const chunks = splitForGeneration(options.text, targetCount);
   if (chunks.length === 0) {
     throw new AppError("Source text is empty.", 422, "EMPTY_SOURCE_TEXT", "ai_generate", false);
   }
@@ -343,10 +506,121 @@ export async function generateCardsWithNim(
   const modelsToTry = buildModelChain(preset, env.nvidiaDefaultModel);
   const primaryModel = modelsToTry[0];
   const perChunkCount = Math.max(5, Math.ceil(targetCount / chunks.length));
-  const maxTokens = Math.min(6000, Math.max(2048, perChunkCount * 150));
+  const maxTokens = Math.min(4096, Math.max(2048, perChunkCount * 170));
 
   const totalBudgetMs = 46_000;
   const deadlineAt = Date.now() + totalBudgetMs;
+
+  const attemptModelCall = async (
+    model: string,
+    chunkIndex: number,
+    systemPrompt: string,
+    userPrompt: string,
+    attemptTimeoutMs: number,
+    temperature: number
+  ): Promise<GeneratedCard[]> => {
+    const attemptStart = Date.now();
+    const remainingMs = deadlineAt - attemptStart;
+    logInfo("nim.attempt_start", {
+      requestId,
+      chunkIndex,
+      chunksTotal: chunks.length,
+      model,
+      attemptTimeoutMs,
+      remainingMs,
+      targetCount: perChunkCount,
+      temperature,
+    });
+
+    let finishReason: string | null = null;
+    let completionTokens: number | null = null;
+    let reasoningTokens = 0;
+    let contentLen = 0;
+
+    try {
+      const isNemotron = model.startsWith("nvidia/nemotron");
+      const body: NimCompletionRequest = {
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        temperature,
+        top_p: 0.9,
+        max_tokens: maxTokens,
+        response_format: isNemotron
+          ? {
+              type: "json_schema",
+              json_schema: {
+                name: "flashcards_response",
+                strict: true,
+                schema: FLASHCARDS_JSON_SCHEMA,
+              },
+            }
+          : { type: "json_object" },
+        ...(isNemotron ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+      };
+
+      const completion = await client.chat.completions.create(body, {
+        signal: AbortSignal.timeout(attemptTimeoutMs),
+      });
+
+      const content = completion.choices?.[0]?.message?.content;
+      const usage = completion.usage as
+        | {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            completion_tokens_details?: { reasoning_tokens?: number };
+          }
+        | undefined;
+
+      finishReason = completion.choices?.[0]?.finish_reason ?? null;
+      completionTokens = usage?.completion_tokens ?? null;
+      reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+      contentLen = content?.length ?? 0;
+
+      if (!content) {
+        throw new AppError(
+          `Empty response from ${model}`,
+          502,
+          "AI_EMPTY_RESPONSE",
+          "ai_generate",
+          true
+        );
+      }
+
+      const chunkCards = parseAndValidateCards(content);
+      logInfo("nim.attempt_ok", {
+        requestId,
+        chunkIndex,
+        model,
+        latencyMs: Date.now() - attemptStart,
+        promptTokens: usage?.prompt_tokens ?? null,
+        completionTokens,
+        reasoningTokens,
+        finishReason,
+        cardsCount: chunkCards.length,
+      });
+
+      return chunkCards;
+    } catch (err) {
+      const classified = classifyNimError(err, preset);
+      logWarn("nim.attempt_failed", {
+        requestId,
+        chunkIndex,
+        model,
+        latencyMs: Date.now() - attemptStart,
+        status: classified.status,
+        code: classified.code,
+        finishReason,
+        completionTokens,
+        reasoningTokens,
+        contentLen,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      throw classified;
+    }
+  };
 
   const processChunk = async (
     chunk: string,
@@ -365,104 +639,70 @@ export async function generateCardsWithNim(
       const model = modelsToTry[idx];
       const remainingMs = deadlineAt - Date.now();
       if (remainingMs < 4_000) {
-        lastError = new AppError(
-          "AI generation timed out before completing. Please retry or use the Fast preset.",
-          504,
-          "AI_TIMEOUT",
-          "ai_generate",
-          true
-        );
+        lastError = classifyNimError(new Error("Request timed out"), preset);
         break;
       }
 
-      const isFastOrLast = model === NIM_MODELS.fast || idx === modelsToTry.length - 1;
-      const attemptTimeoutMs = isFastOrLast
-        ? Math.max(8_000, remainingMs - 1_000)
-        : Math.min(22_000, Math.floor(remainingMs * 0.52));
+      // Avoid starting slow 550B Nemotron Ultra when insufficient budget remains
+      if (model === NIM_MODELS.deep && idx > 0 && remainingMs < 22_000) {
+        logWarn("nim.skip_slow_fallback", {
+          requestId,
+          chunkIndex,
+          model,
+          remainingMs,
+        });
+        continue;
+      }
 
-      const attemptStart = Date.now();
-      logInfo("nim.attempt_start", {
-        requestId,
-        chunkIndex,
-        chunksTotal: chunks.length,
-        model,
-        attemptTimeoutMs,
-        remainingMs,
-        targetCount: perChunkCount,
-      });
+      const attemptTimeoutMs =
+        model === NIM_MODELS.fast
+          ? Math.min(35_000, Math.max(8_000, remainingMs - 1_000))
+          : idx === modelsToTry.length - 1
+            ? Math.max(8_000, remainingMs - 1_000)
+            : Math.min(22_000, Math.floor(remainingMs * 0.52));
 
       try {
-        const body: NimCompletionRequest = {
+        const cards = await attemptModelCall(
           model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-          temperature: 0.35,
-          top_p: 0.9,
-          max_tokens: maxTokens,
-          ...(model.startsWith("nvidia/nemotron")
-            ? { chat_template_kwargs: { enable_thinking: false } }
-            : {}),
-        };
-
-        const completion = await client.chat.completions.create(body, {
-          signal: AbortSignal.timeout(attemptTimeoutMs),
-        });
-
-        const content = completion.choices?.[0]?.message?.content;
-        if (!content) {
-          throw new AppError(
-            `Empty response from ${model}`,
-            502,
-            "AI_EMPTY_RESPONSE",
-            "ai_generate",
-            true
-          );
-        }
-
-        const chunkCards = parseAndValidateCards(content);
-        const latencyMs = Date.now() - attemptStart;
-        const usage = completion.usage as
-          | {
-              prompt_tokens?: number;
-              completion_tokens?: number;
-              completion_tokens_details?: { reasoning_tokens?: number };
-            }
-          | undefined;
-
-        logInfo("nim.attempt_ok", {
-          requestId,
           chunkIndex,
-          model,
-          latencyMs,
-          promptTokens: usage?.prompt_tokens ?? null,
-          completionTokens: usage?.completion_tokens ?? null,
-          reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
-          finishReason: completion.choices?.[0]?.finish_reason ?? null,
-          cardsCount: chunkCards.length,
-        });
-
-        return { cards: chunkCards, modelUsed: model };
+          systemPrompt,
+          userPrompt,
+          attemptTimeoutMs,
+          0.35
+        );
+        return { cards, modelUsed: model };
       } catch (err) {
-        const classified = classifyNimError(err);
+        const classified = classifyNimError(err, preset);
         lastError = classified;
-        logWarn("nim.attempt_failed", {
-          requestId,
-          chunkIndex,
-          model,
-          latencyMs: Date.now() - attemptStart,
-          status: classified.status,
-          code: classified.code,
-          reason: err instanceof Error ? err.message : String(err),
-        });
         if (classified.code === "AI_AUTH_ERROR") {
           throw classified;
+        }
+
+        // If Fast preset hit a rare JSON parse error with >=14s left, retry Lightning once at low temp
+        const retryRemaining = deadlineAt - Date.now();
+        if (
+          model === NIM_MODELS.fast &&
+          classified.code === "AI_PARSE_ERROR" &&
+          retryRemaining >= 14_000
+        ) {
+          try {
+            const retryCards = await attemptModelCall(
+              model,
+              chunkIndex,
+              systemPrompt,
+              userPrompt,
+              Math.max(8_000, retryRemaining - 1_000),
+              0.15
+            );
+            return { cards: retryCards, modelUsed: model };
+          } catch (retryErr) {
+            lastError = classifyNimError(retryErr, preset);
+          }
         }
       }
     }
 
-    throw classifyNimError(lastError);
+    throw classifyNimError(lastError, preset);
   };
 
   const chunkResults = await Promise.all(
