@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getEnv } from "./env.js";
+import { AppError, createRequestId, logError, logInfo, logWarn } from "./logger.js";
 import { healthRoutes } from "./routes/health.js";
 import { profileRoutes } from "./routes/profile.js";
 import { deckRoutes } from "./routes/decks.js";
@@ -32,12 +33,38 @@ function getAllowedOrigins(): Set<string> {
   return origins;
 }
 
-// Security headers on all API responses
+// Request ID, structured request logging, and security headers on all API responses
 app.use("*", async (c, next) => {
+  const requestId = createRequestId(c.req.header("x-vercel-id") || c.req.header("x-request-id"));
+  c.set("requestId", requestId);
+  const startMs = Date.now();
+
   await next();
+
+  c.header("X-Request-Id", requestId);
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+
+  const status = c.res.status;
+  const path = c.req.path;
+  if (path !== "/api/health" || status >= 400) {
+    const meta = {
+      requestId,
+      method: c.req.method,
+      path,
+      status,
+      durationMs: Date.now() - startMs,
+      userId: c.get("user")?.id ?? null,
+    };
+    if (status >= 500) {
+      logWarn("api.request_5xx", meta);
+    } else if (status >= 400) {
+      logWarn("api.request_4xx", meta);
+    } else {
+      logInfo("api.request", meta);
+    }
+  }
 });
 
 // Strict CORS allowlist
@@ -106,16 +133,48 @@ app.route("/", statsRoutes);
 app.route("/", shareRoutes);
 
 app.notFound((c) => {
-  return c.json({ error: "API route not found" }, 404);
+  const requestId = c.get("requestId") || createRequestId();
+  c.header("X-Request-Id", requestId);
+  return c.json({ error: "API route not found", code: "NOT_FOUND", requestId, retryable: false }, 404);
 });
 
 app.onError((err, c) => {
   const { isProd } = getEnv();
-  console.error("API error:", err);
+  const requestId = c.get("requestId") || createRequestId();
+  c.header("X-Request-Id", requestId);
+
+  if (err instanceof AppError) {
+    logError("api.app_error", err, {
+      requestId,
+      method: c.req.method,
+      path: c.req.path,
+    });
+    return c.json(
+      {
+        error: err.message,
+        code: err.code,
+        stage: err.stage,
+        requestId,
+        retryable: err.retryable,
+      },
+      err.status as any
+    );
+  }
+
   const status = (err as { status?: number })?.status || 500;
+  logError("api.unhandled_error", err, {
+    requestId,
+    method: c.req.method,
+    path: c.req.path,
+    status,
+  });
+
   return c.json(
     {
       error: isProd && status >= 500 ? "Internal server error" : err.message || "Internal server error",
+      code: status >= 500 ? "INTERNAL_ERROR" : "REQUEST_ERROR",
+      requestId,
+      retryable: status >= 500,
     },
     status as any
   );

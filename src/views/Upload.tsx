@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProgressBar } from "@/components/ui/progress-bar";
+import { ApiError } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -30,6 +31,8 @@ import {
   Trash2,
   ClipboardPaste,
   Sparkles,
+  AlertCircle,
+  RotateCcw,
 } from "lucide-react";
 
 interface ManualCard {
@@ -40,7 +43,150 @@ interface ManualCard {
   options: string[];
 }
 
+interface PendingUploadRef {
+  uploadId: string;
+  deckId: string;
+  fileName: string;
+}
+
+interface UploadErrorState {
+  tab: "file" | "notes";
+  message: string;
+  code?: string;
+  stage?: string;
+  requestId?: string;
+  retryable?: boolean;
+}
+
+interface AiConfigPanelProps {
+  idPrefix: string;
+  preset: NimModelPreset;
+  setPreset: (val: NimModelPreset) => void;
+  cardCount: number;
+  setCardCount: (val: number) => void;
+  difficulty: DifficultyLevel;
+  setDifficulty: (val: DifficultyLevel) => void;
+  cardStyle: CardStyle;
+  setCardStyle: (val: CardStyle) => void;
+  loading: boolean;
+}
+
 const VALID_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+
+function toErrorState(tab: "file" | "notes", err: unknown, fallbackMessage: string): UploadErrorState {
+  if (err instanceof ApiError) {
+    return {
+      tab,
+      message: err.message,
+      code: err.code,
+      stage: err.stage,
+      requestId: err.requestId,
+      retryable: err.retryable,
+    };
+  }
+  return {
+    tab,
+    message: err instanceof Error ? err.message : fallbackMessage,
+    retryable: true,
+  };
+}
+
+function AiConfigPanel({
+  idPrefix,
+  preset,
+  setPreset,
+  cardCount,
+  setCardCount,
+  difficulty,
+  setDifficulty,
+  cardStyle,
+  setCardStyle,
+  loading,
+}: AiConfigPanelProps) {
+  return (
+    <div className="p-4 rounded-2xl bg-muted/50 border border-border space-y-4">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <Sparkles className="w-4 h-4 text-primary" />
+        NVIDIA NIM Generation Settings
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-preset`} className="text-xs">
+            Model Preset
+          </Label>
+          <select
+            id={`${idPrefix}-preset`}
+            name="preset"
+            value={preset}
+            onChange={(e) => setPreset(e.target.value as NimModelPreset)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value="fast">Fast · Nemotron 3.5 Lightning (Recommended)</option>
+            <option value="balanced">Balanced · GLM-5.3 Flash (Auto-fallback)</option>
+            <option value="deep">Deep · Nemotron 3 Ultra</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-count`} className="text-xs">
+            Card Count
+          </Label>
+          <select
+            id={`${idPrefix}-count`}
+            name="cardCount"
+            value={cardCount}
+            onChange={(e) => setCardCount(Number(e.target.value))}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value={10}>10 cards</option>
+            <option value={20}>20 cards</option>
+            <option value={35}>35 cards</option>
+            <option value={50}>50 cards</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-difficulty`} className="text-xs">
+            Difficulty
+          </Label>
+          <select
+            id={`${idPrefix}-difficulty`}
+            name="difficulty"
+            value={difficulty}
+            onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value="mixed">Mixed (Bloom&apos;s)</option>
+            <option value="foundational">Foundational</option>
+            <option value="exam">Exam / Challenging</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-style`} className="text-xs">
+            Card Format
+          </Label>
+          <select
+            id={`${idPrefix}-style`}
+            name="cardStyle"
+            value={cardStyle}
+            onChange={(e) => setCardStyle(e.target.value as CardStyle)}
+            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
+            disabled={loading}
+          >
+            <option value="multiple_choice">Multiple Choice</option>
+            <option value="flashcard">Flip Flashcards</option>
+            <option value="mixed">Mixed (65% MCQ / 35% Flip)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const Upload = () => {
   const navigate = useNavigate();
@@ -50,6 +196,8 @@ const Upload = () => {
   const [dragActive, setDragActive] = useState(false);
   const [fileName, setFileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<PendingUploadRef | null>(null);
+  const [lastError, setLastError] = useState<UploadErrorState | null>(null);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState("");
@@ -58,7 +206,7 @@ const Upload = () => {
   const [deckDescription, setDeckDescription] = useState("");
 
   // AI options
-  const [preset, setPreset] = useState<NimModelPreset>("balanced");
+  const [preset, setPreset] = useState<NimModelPreset>("fast");
   const [cardCount, setCardCount] = useState<number>(20);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("mixed");
   const [cardStyle, setCardStyle] = useState<CardStyle>("multiple_choice");
@@ -89,6 +237,8 @@ const Upload = () => {
     }
     setFileName(file.name);
     setSelectedFile(file);
+    setPendingUpload(null);
+    setLastError(null);
     if (!deckTitle.trim()) {
       setDeckTitle(file.name.replace(/\.[^.]+$/, ""));
     }
@@ -104,6 +254,30 @@ const Upload = () => {
     }
   };
 
+  const runFileProcessing = async (target: PendingUploadRef, chosenPreset: NimModelPreset) => {
+    setProgress(55);
+    setProgressMessage("Extracting text & generating cards with NVIDIA NIM...");
+
+    const res = await processUploadWithAI(target.uploadId, {
+      preset: chosenPreset,
+      count: cardCount,
+      difficulty,
+      cardStyle,
+    });
+
+    setProgress(100);
+    setProgressMessage("Done!");
+    setPendingUpload(null);
+    setLastError(null);
+    toast({
+      title: "Deck created!",
+      description: res.fallback_used
+        ? `Generated ${res.cards_created} cards using fallback model ${res.model_used}.`
+        : `Generated ${res.cards_created} cards using ${res.model_used}.`,
+    });
+    navigate(`/study/${res.deck_id || target.deckId}`);
+  };
+
   const handleFileUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated) {
@@ -115,34 +289,53 @@ const Upload = () => {
       return;
     }
 
+    setLastError(null);
     try {
       setLoading(true);
-      setProgress(20);
-      setProgressMessage("Uploading document to Neon Object Storage...");
+      let activeUpload = pendingUpload;
 
-      const { deck, upload } = await uploadFile(selectedFile, deckTitle, deckDescription);
+      if (!activeUpload || activeUpload.fileName !== selectedFile.name) {
+        setProgress(20);
+        setProgressMessage("Uploading document to Neon Object Storage...");
+        const { deck, upload } = await uploadFile(selectedFile, deckTitle, deckDescription);
+        activeUpload = {
+          uploadId: upload.id,
+          deckId: deck.id,
+          fileName: selectedFile.name,
+        };
+        setPendingUpload(activeUpload);
+      }
 
-      setProgress(55);
-      setProgressMessage("Extracting text & generating cards with NVIDIA NIM...");
-
-      const res = await processUploadWithAI(upload.id, {
-        preset,
-        count: cardCount,
-        difficulty,
-        cardStyle,
-      });
-
-      setProgress(100);
-      setProgressMessage("Done!");
-      toast({
-        title: "Deck created!",
-        description: `Generated ${res.cards_created} cards using ${res.model_used}.`,
-      });
-      navigate(`/study/${deck.id}`);
+      await runFileProcessing(activeUpload, preset);
     } catch (err) {
+      const errState = toErrorState("file", err, "Could not process file.");
+      setLastError(errState);
       toast({
         title: "Generation failed",
-        description: err instanceof Error ? err.message : "Could not process file.",
+        description: errState.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+      setProgress(0);
+    }
+  };
+
+  const handleRetryWithPreset = async (chosenPreset: NimModelPreset) => {
+    if (!pendingUpload || loading) return;
+    setLastError(null);
+    if (chosenPreset !== preset) {
+      setPreset(chosenPreset);
+    }
+    try {
+      setLoading(true);
+      await runFileProcessing(pendingUpload, chosenPreset);
+    } catch (err) {
+      const errState = toErrorState("file", err, "Could not process file.");
+      setLastError(errState);
+      toast({
+        title: "Generation failed",
+        description: errState.message,
         variant: "destructive",
       });
     } finally {
@@ -166,6 +359,7 @@ const Upload = () => {
       return;
     }
 
+    setLastError(null);
     try {
       setLoading(true);
       setProgress(45);
@@ -181,13 +375,17 @@ const Upload = () => {
       setProgress(100);
       toast({
         title: "Deck created!",
-        description: `Generated ${res.cards_created} cards using ${res.model_used}.`,
+        description: res.fallback_used
+          ? `Generated ${res.cards_created} cards using fallback model ${res.model_used}.`
+          : `Generated ${res.cards_created} cards using ${res.model_used}.`,
       });
       navigate(`/study/${res.deck_id}`);
     } catch (err) {
+      const errState = toErrorState("notes", err, "Could not process notes.");
+      setLastError(errState);
       toast({
         title: "Generation failed",
-        description: err instanceof Error ? err.message : "Could not process notes.",
+        description: errState.message,
         variant: "destructive",
       });
     } finally {
@@ -245,74 +443,6 @@ const Upload = () => {
     }
   };
 
-  const AiConfigPanel = () => (
-    <div className="p-4 rounded-2xl bg-muted/50 border border-border space-y-4">
-      <div className="flex items-center gap-2 text-sm font-semibold">
-        <Sparkles className="w-4 h-4 text-primary" />
-        NVIDIA NIM Generation Settings
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="space-y-1.5">
-          <Label className="text-xs">Model Preset</Label>
-          <select
-            value={preset}
-            onChange={(e) => setPreset(e.target.value as NimModelPreset)}
-            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
-            disabled={loading}
-          >
-            <option value="balanced">Balanced · GLM-5.3 Flash</option>
-            <option value="fast">Fast · Nemotron 3.5 Lightning</option>
-            <option value="deep">Deep · Nemotron 3 Ultra</option>
-          </select>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs">Card Count</Label>
-          <select
-            value={cardCount}
-            onChange={(e) => setCardCount(Number(e.target.value))}
-            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
-            disabled={loading}
-          >
-            <option value={10}>10 cards</option>
-            <option value={20}>20 cards</option>
-            <option value={35}>35 cards</option>
-            <option value={50}>50 cards</option>
-          </select>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs">Difficulty</Label>
-          <select
-            value={difficulty}
-            onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
-            disabled={loading}
-          >
-            <option value="mixed">Mixed (Bloom&apos;s)</option>
-            <option value="foundational">Foundational</option>
-            <option value="exam">Exam / Challenging</option>
-          </select>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs">Card Format</Label>
-          <select
-            value={cardStyle}
-            onChange={(e) => setCardStyle(e.target.value as CardStyle)}
-            className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
-            disabled={loading}
-          >
-            <option value="multiple_choice">Multiple Choice</option>
-            <option value="flashcard">Flip Flashcards</option>
-            <option value="mixed">Mixed (65% MCQ / 35% Flip)</option>
-          </select>
-        </div>
-      </div>
-    </div>
-  );
-
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <Header />
@@ -337,6 +467,7 @@ const Upload = () => {
               <Label htmlFor="deck-title">Deck Title *</Label>
               <Input
                 id="deck-title"
+                name="deckTitle"
                 value={deckTitle}
                 onChange={(e) => setDeckTitle(e.target.value)}
                 placeholder="e.g., Operating Systems Midterm"
@@ -347,6 +478,7 @@ const Upload = () => {
               <Label htmlFor="deck-desc">Description (Optional)</Label>
               <Input
                 id="deck-desc"
+                name="deckDescription"
                 value={deckDescription}
                 onChange={(e) => setDeckDescription(e.target.value)}
                 placeholder="Chapters 1–4 summary"
@@ -386,8 +518,10 @@ const Upload = () => {
                   <p className="text-xs text-muted-foreground mt-1 mb-4">
                     Supports PDF, DOCX, TXT, and Markdown (.md) up to 20 MB
                   </p>
-                  <label className="inline-flex">
+                  <label htmlFor="document-file-input" className="inline-flex">
                     <input
+                      id="document-file-input"
+                      name="file"
                       type="file"
                       accept=".pdf,.docx,.txt,.md"
                       className="sr-only"
@@ -400,7 +534,65 @@ const Upload = () => {
                   </label>
                 </div>
 
-                <AiConfigPanel />
+                <AiConfigPanel
+                  idPrefix="file"
+                  preset={preset}
+                  setPreset={setPreset}
+                  cardCount={cardCount}
+                  setCardCount={setCardCount}
+                  difficulty={difficulty}
+                  setDifficulty={setDifficulty}
+                  cardStyle={cardStyle}
+                  setCardStyle={setCardStyle}
+                  loading={loading}
+                />
+
+                {lastError?.tab === "file" && (
+                  <div
+                    role="alert"
+                    className="p-4 rounded-xl border border-destructive/40 bg-destructive/10 text-sm space-y-3"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <p className="font-semibold text-destructive">{lastError.message}</p>
+                        {(lastError.stage || lastError.code || lastError.requestId) && (
+                          <p className="text-xs text-muted-foreground font-mono break-all">
+                            {lastError.stage ? `Stage: ${lastError.stage}` : ""}
+                            {lastError.code ? ` · Code: ${lastError.code}` : ""}
+                            {lastError.requestId ? ` · Request ID: ${lastError.requestId}` : ""}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {pendingUpload && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={loading}
+                          onClick={() => handleRetryWithPreset(preset)}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                          Retry AI Generation
+                        </Button>
+                        {preset !== "fast" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={loading}
+                            onClick={() => handleRetryWithPreset("fast")}
+                          >
+                            Retry with Fast Preset
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {loading && (
                   <div className="space-y-2">
@@ -425,6 +617,7 @@ const Upload = () => {
                   </div>
                   <Textarea
                     id="pasted-notes"
+                    name="notes"
                     rows={10}
                     value={pastedNotes}
                     onChange={(e) => setPastedNotes(e.target.value)}
@@ -433,7 +626,37 @@ const Upload = () => {
                   />
                 </div>
 
-                <AiConfigPanel />
+                <AiConfigPanel
+                  idPrefix="notes"
+                  preset={preset}
+                  setPreset={setPreset}
+                  cardCount={cardCount}
+                  setCardCount={setCardCount}
+                  difficulty={difficulty}
+                  setDifficulty={setDifficulty}
+                  cardStyle={cardStyle}
+                  setCardStyle={setCardStyle}
+                  loading={loading}
+                />
+
+                {lastError?.tab === "notes" && (
+                  <div
+                    role="alert"
+                    className="p-4 rounded-xl border border-destructive/40 bg-destructive/10 text-sm flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <p className="font-semibold text-destructive">{lastError.message}</p>
+                      {(lastError.stage || lastError.code || lastError.requestId) && (
+                        <p className="text-xs text-muted-foreground font-mono break-all">
+                          {lastError.stage ? `Stage: ${lastError.stage}` : ""}
+                          {lastError.code ? ` · Code: ${lastError.code}` : ""}
+                          {lastError.requestId ? ` · Request ID: ${lastError.requestId}` : ""}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {loading && (
                   <div className="space-y-2">

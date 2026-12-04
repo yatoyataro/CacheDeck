@@ -11,6 +11,7 @@ export interface AuthUser {
 declare module "hono" {
   interface ContextVariableMap {
     user: AuthUser | null;
+    requestId: string;
   }
 }
 

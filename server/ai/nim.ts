@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import OpenAI from "openai";
+import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
 import { z } from "zod";
 import { getEnv } from "../env.js";
+import { AppError, logInfo, logWarn } from "../logger.js";
 import { chunkDocumentText } from "./extractText.js";
 
 export type NimModelPreset = "balanced" | "fast" | "deep";
@@ -9,8 +11,8 @@ export type DifficultyLevel = "mixed" | "foundational" | "exam";
 export type CardStyle = "multiple_choice" | "flashcard" | "mixed";
 
 export const NIM_MODELS: Record<NimModelPreset, string> = {
-  balanced: "z-ai/glm-5.3-flash",
   fast: "nvidia/nemotron-3.5-lightning-30b-a3b",
+  balanced: "z-ai/glm-5.3-flash",
   deep: "nvidia/nemotron-3-ultra-550b-a55b",
 };
 
@@ -151,7 +153,13 @@ export function parseAndValidateCards(rawText: string): GeneratedCard[] {
   }
 
   if (cards.length === 0) {
-    throw new Error("AI returned 0 valid study cards. Please try again.");
+    throw new AppError(
+      "AI returned 0 valid study cards. Please try again.",
+      502,
+      "AI_EMPTY_CARDS",
+      "ai_generate",
+      true
+    );
   }
 
   return cards;
@@ -163,17 +171,83 @@ export interface GenerateCardsOptions {
   targetCount?: number;
   difficulty?: DifficultyLevel;
   cardStyle?: CardStyle;
+  requestId?: string;
 }
 
 export interface GenerateCardsResult {
   cards: GeneratedCard[];
   modelUsed: string;
+  fallbackUsed: boolean;
 }
 
-function buildModelChain(preset: NimModelPreset, envDefault: string): string[] {
-  const primary = preset === "balanced" && envDefault ? envDefault : NIM_MODELS[preset];
-  const all = [primary, NIM_MODELS.balanced, NIM_MODELS.fast, NIM_MODELS.deep];
-  return Array.from(new Set(all));
+export function buildModelChain(preset?: NimModelPreset, envDefault?: string): string[] {
+  const primary = preset ? NIM_MODELS[preset] : envDefault?.trim() || NIM_MODELS.fast;
+  const chain = [primary, NIM_MODELS.fast, NIM_MODELS.deep];
+  return Array.from(new Set(chain));
+}
+
+export function classifyNimError(err: unknown): AppError {
+  if (err instanceof AppError) {
+    return err;
+  }
+
+  const errObj = err as { name?: string; status?: number; message?: string };
+  const name = errObj?.name || "";
+  const status = typeof errObj?.status === "number" ? errObj.status : undefined;
+  const message = errObj?.message || (err instanceof Error ? err.message : String(err));
+
+  if (
+    name === "AbortError" ||
+    name === "TimeoutError" ||
+    name === "APIConnectionTimeoutError" ||
+    /timed?\s*out|aborted|timeout/i.test(message)
+  ) {
+    return new AppError(
+      "AI generation timed out before completing. Please retry or use the Fast preset.",
+      504,
+      "AI_TIMEOUT",
+      "ai_generate",
+      true
+    );
+  }
+
+  if (status === 401 || status === 403) {
+    return new AppError(
+      "NVIDIA NIM API key was rejected. Check NVIDIA_API_KEY in server configuration.",
+      502,
+      "AI_AUTH_ERROR",
+      "ai_generate",
+      false
+    );
+  }
+
+  if (status === 429) {
+    return new AppError(
+      "NVIDIA NIM rate limit reached. Please wait a moment and retry.",
+      429,
+      "AI_RATE_LIMIT",
+      "ai_generate",
+      true
+    );
+  }
+
+  if (err instanceof SyntaxError || err instanceof z.ZodError || name === "ZodError" || name === "SyntaxError") {
+    return new AppError(
+      "AI returned an unexpected response format. Please retry.",
+      502,
+      "AI_PARSE_ERROR",
+      "ai_generate",
+      true
+    );
+  }
+
+  return new AppError(
+    "NVIDIA NIM service error. Please retry or switch to the Fast preset.",
+    502,
+    "AI_UPSTREAM_ERROR",
+    "ai_generate",
+    true
+  );
 }
 
 function buildPrompts(
@@ -231,39 +305,53 @@ ${chunkText}`;
   return { systemPrompt, userPrompt };
 }
 
+type NimCompletionRequest = ChatCompletionCreateParamsNonStreaming & {
+  chat_template_kwargs?: { enable_thinking: boolean };
+};
+
 export async function generateCardsWithNim(
   options: GenerateCardsOptions
 ): Promise<GenerateCardsResult> {
   const env = getEnv();
   if (!env.nvidiaApiKey) {
-    throw new Error(
-      "NVIDIA_API_KEY is not configured. Add your NVIDIA NIM key to .env.local (and Vercel Environment Variables) to enable AI generation."
+    throw new AppError(
+      "NVIDIA_API_KEY is not configured. Add your NVIDIA NIM key to .env.local (and Vercel Environment Variables) to enable AI generation.",
+      500,
+      "AI_NOT_CONFIGURED",
+      "ai_generate",
+      false
     );
   }
 
-  const preset: NimModelPreset = options.preset || "balanced";
+  const preset: NimModelPreset = options.preset || "fast";
   const targetCount = Math.max(5, Math.min(60, options.targetCount || 20));
   const difficulty: DifficultyLevel = options.difficulty || "mixed";
   const cardStyle: CardStyle = options.cardStyle || "multiple_choice";
+  const requestId = options.requestId;
 
-  const chunks = chunkDocumentText(options.text, 22000, 4);
+  const chunks = chunkDocumentText(options.text, 45_000, 2);
   if (chunks.length === 0) {
-    throw new Error("Source text is empty.");
+    throw new AppError("Source text is empty.", 422, "EMPTY_SOURCE_TEXT", "ai_generate", false);
   }
 
   const client = new OpenAI({
     baseURL: env.nvidiaBaseUrl,
     apiKey: env.nvidiaApiKey,
-    timeout: 55_000,
+    maxRetries: 0,
   });
 
   const modelsToTry = buildModelChain(preset, env.nvidiaDefaultModel);
+  const primaryModel = modelsToTry[0];
   const perChunkCount = Math.max(5, Math.ceil(targetCount / chunks.length));
+  const maxTokens = Math.min(6000, Math.max(2048, perChunkCount * 150));
 
-  const allCards: GeneratedCard[] = [];
-  let modelUsed = modelsToTry[0];
+  const totalBudgetMs = 46_000;
+  const deadlineAt = Date.now() + totalBudgetMs;
 
-  for (const chunk of chunks) {
+  const processChunk = async (
+    chunk: string,
+    chunkIndex: number
+  ): Promise<{ cards: GeneratedCard[]; modelUsed: string }> => {
     const { systemPrompt, userPrompt } = buildPrompts(
       chunk,
       perChunkCount,
@@ -271,12 +359,40 @@ export async function generateCardsWithNim(
       cardStyle
     );
 
-    let chunkCards: GeneratedCard[] | null = null;
     let lastError: unknown;
 
-    for (const model of modelsToTry) {
+    for (let idx = 0; idx < modelsToTry.length; idx++) {
+      const model = modelsToTry[idx];
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs < 4_000) {
+        lastError = new AppError(
+          "AI generation timed out before completing. Please retry or use the Fast preset.",
+          504,
+          "AI_TIMEOUT",
+          "ai_generate",
+          true
+        );
+        break;
+      }
+
+      const isFastOrLast = model === NIM_MODELS.fast || idx === modelsToTry.length - 1;
+      const attemptTimeoutMs = isFastOrLast
+        ? Math.max(8_000, remainingMs - 1_000)
+        : Math.min(22_000, Math.floor(remainingMs * 0.52));
+
+      const attemptStart = Date.now();
+      logInfo("nim.attempt_start", {
+        requestId,
+        chunkIndex,
+        chunksTotal: chunks.length,
+        model,
+        attemptTimeoutMs,
+        remainingMs,
+        targetCount: perChunkCount,
+      });
+
       try {
-        const completion = await client.chat.completions.create({
+        const body: NimCompletionRequest = {
           model,
           messages: [
             { role: "system", content: systemPrompt },
@@ -284,31 +400,78 @@ export async function generateCardsWithNim(
           ],
           temperature: 0.35,
           top_p: 0.9,
-          max_tokens: 4096,
+          max_tokens: maxTokens,
+          ...(model.startsWith("nvidia/nemotron")
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : {}),
+        };
+
+        const completion = await client.chat.completions.create(body, {
+          signal: AbortSignal.timeout(attemptTimeoutMs),
         });
 
         const content = completion.choices?.[0]?.message?.content;
         if (!content) {
-          throw new Error(`Empty response from ${model}`);
+          throw new AppError(
+            `Empty response from ${model}`,
+            502,
+            "AI_EMPTY_RESPONSE",
+            "ai_generate",
+            true
+          );
         }
 
-        chunkCards = parseAndValidateCards(content);
-        modelUsed = model;
-        break;
+        const chunkCards = parseAndValidateCards(content);
+        const latencyMs = Date.now() - attemptStart;
+        const usage = completion.usage as
+          | {
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              completion_tokens_details?: { reasoning_tokens?: number };
+            }
+          | undefined;
+
+        logInfo("nim.attempt_ok", {
+          requestId,
+          chunkIndex,
+          model,
+          latencyMs,
+          promptTokens: usage?.prompt_tokens ?? null,
+          completionTokens: usage?.completion_tokens ?? null,
+          reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
+          finishReason: completion.choices?.[0]?.finish_reason ?? null,
+          cardsCount: chunkCards.length,
+        });
+
+        return { cards: chunkCards, modelUsed: model };
       } catch (err) {
-        lastError = err;
-        console.warn(`NIM model ${model} failed, trying next fallback:`, err instanceof Error ? err.message : err);
+        const classified = classifyNimError(err);
+        lastError = classified;
+        logWarn("nim.attempt_failed", {
+          requestId,
+          chunkIndex,
+          model,
+          latencyMs: Date.now() - attemptStart,
+          status: classified.status,
+          code: classified.code,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        if (classified.code === "AI_AUTH_ERROR") {
+          throw classified;
+        }
       }
     }
 
-    if (!chunkCards) {
-      throw lastError instanceof Error
-        ? lastError
-        : new Error("All NVIDIA NIM models failed to generate cards.");
-    }
+    throw classifyNimError(lastError);
+  };
 
-    allCards.push(...chunkCards);
-  }
+  const chunkResults = await Promise.all(
+    chunks.map((chunk, idx) => processChunk(chunk, idx))
+  );
+
+  const allCards = chunkResults.flatMap((r) => r.cards);
+  const modelUsed = chunkResults[0]?.modelUsed || primaryModel;
+  const fallbackUsed = chunkResults.some((r) => r.modelUsed !== primaryModel);
 
   // Deduplicate across chunks and cap at targetCount
   const deduped: GeneratedCard[] = [];
@@ -324,5 +487,6 @@ export async function generateCardsWithNim(
   return {
     cards: deduped,
     modelUsed,
+    fallbackUsed,
   };
 }

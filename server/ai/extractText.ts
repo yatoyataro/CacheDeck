@@ -1,4 +1,5 @@
 import type { SupportedUploadKind } from "../storage.js";
+import { AppError } from "../logger.js";
 
 export interface ExtractedDocument {
   text: string;
@@ -101,23 +102,49 @@ export async function extractTextFromBuffer(
   let pageCount: number | undefined;
 
   if (kind === "pdf") {
-    const { extractText, getDocumentProxy } = await import("unpdf");
-    const pdf = await getDocumentProxy(new Uint8Array(buffer));
-    const { totalPages, text: extractedText } = await extractText(pdf, { mergePages: true });
-    rawText = extractedText || "";
-    pageCount = totalPages;
+    try {
+      const { extractText, getDocumentProxy } = await import("unpdf");
+      const pdf = await getDocumentProxy(new Uint8Array(buffer));
+      const { totalPages, text: extractedText } = await extractText(pdf, { mergePages: true });
+      rawText = extractedText || "";
+      pageCount = totalPages;
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError(
+        "Failed to read PDF file. It may be corrupted, encrypted, or password-protected.",
+        422,
+        "PDF_PARSE_ERROR",
+        "text_extract",
+        false
+      );
+    }
   } else if (kind === "docx") {
-    const mammoth = await import("mammoth");
-    const result = await mammoth.extractRawText({ buffer });
-    rawText = result.value || "";
+    try {
+      const mammoth = await import("mammoth");
+      const result = await mammoth.extractRawText({ buffer });
+      rawText = result.value || "";
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError(
+        "Failed to read DOCX file. Please verify the document is not corrupted.",
+        422,
+        "DOCX_PARSE_ERROR",
+        "text_extract",
+        false
+      );
+    }
   } else {
     rawText = buffer.toString("utf8");
   }
 
   const text = cleanExtractedText(rawText);
   if (text.replace(/\s+/g, "").length < 50) {
-    throw new Error(
-      "Could not extract enough readable text from this file (minimum 50 characters). If this is a scanned image PDF, please run OCR or paste your notes directly."
+    throw new AppError(
+      "Could not extract enough readable text from this file (minimum 50 characters). If this is a scanned image PDF, please run OCR or paste your notes directly.",
+      422,
+      "UNREADABLE_DOCUMENT",
+      "text_extract",
+      false
     );
   }
 

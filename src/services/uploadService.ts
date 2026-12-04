@@ -59,6 +59,7 @@ export async function processUploadWithAI(
     deck_id: string;
     cards_created: number;
     model_used: string;
+    fallback_used?: boolean;
     cards: any[];
   }>(`/api/upload/${uploadId}/process`, {
     method: "POST",
@@ -77,6 +78,7 @@ export async function processNotesWithAI(
     deck_id: string;
     cards_created: number;
     model_used: string;
+    fallback_used?: boolean;
     cards: any[];
   }>("/api/upload/process-notes", {
     method: "POST",
