@@ -1,5 +1,6 @@
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import { BrandLogo } from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -51,6 +52,15 @@ const SharedDeck = () => {
 
     loadShareInfo();
   }, [shareToken]);
+
+  useEffect(() => {
+    if (!shareInfo?.deck?.name) return;
+    const prev = document.title;
+    document.title = `${shareInfo.deck.name} — Shared Deck · CacheDeck`;
+    return () => {
+      document.title = prev;
+    };
+  }, [shareInfo]);
 
   const handleAddToDashboard = async () => {
     if (!user) {
@@ -157,13 +167,14 @@ const SharedDeck = () => {
             </Button>
           </div>
 
-          <Card className="gradient-card shadow-card p-8 mb-6">
+          <Card className="gradient-card shadow-card p-6 sm:p-8 mb-6">
             <div className="flex items-start gap-4 mb-6">
-              <div className="h-16 w-16 rounded-full gradient-primary flex items-center justify-center flex-shrink-0">
-                <Share2 className="h-8 w-8 text-primary-foreground" />
-              </div>
-              <div className="flex-1">
-                <h1 className="text-3xl font-bold mb-2">{shareInfo.deck.name}</h1>
+              <BrandLogo className="h-14 w-14 shrink-0 drop-shadow-sm" />
+              <div className="flex-1 min-w-0">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-primary/10 text-primary mb-2">
+                  Shared Study Deck
+                </span>
+                <h1 className="text-2xl sm:text-3xl font-bold mb-2">{shareInfo.deck.name}</h1>
                 {shareInfo.deck.description && (
                   <p className="text-muted-foreground mb-4">
                     {shareInfo.deck.description}

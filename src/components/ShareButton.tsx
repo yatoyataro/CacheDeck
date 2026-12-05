@@ -131,6 +131,29 @@ export const ShareButton = ({ deckId, deckName }: ShareButtonProps) => {
           </div>
         ) : shareUrl ? (
           <div className="space-y-4">
+            {(() => {
+              const shareToken = shareUrl.split("/shared/")[1]?.split("?")[0];
+              if (!shareToken) return null;
+              return (
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Social Link Preview</Label>
+                  <div className="overflow-hidden rounded-xl border border-border bg-muted/40">
+                    <img
+                      src={`/api/og/deck/${encodeURIComponent(shareToken)}.png`}
+                      alt={`Social preview for ${deckName}`}
+                      className="w-full aspect-[1200/630] object-cover block"
+                      loading="lazy"
+                    />
+                    <div className="px-3.5 py-2.5 border-t border-border/80 bg-card/80">
+                      <p className="text-[11px] font-mono text-muted-foreground truncate">
+                        {new URL(shareUrl).host}
+                      </p>
+                      <p className="text-sm font-semibold truncate">{deckName}</p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             <div className="space-y-2">
               <Label htmlFor="share-link">Share Link</Label>
               <div className="flex gap-2">

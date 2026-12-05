@@ -1,11 +1,58 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="cacheDeckGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0D9488"/>
-      <stop offset="100%" stop-color="#F59E0B"/>
+    <linearGradient id="cdBaseGrad" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172236"/>
+      <stop offset="55%" stop-color="#0E1525"/>
+      <stop offset="100%" stop-color="#080C16"/>
     </linearGradient>
+    <radialGradient id="cdAmbientGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(18 14) rotate(45) scale(46)">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#0EA5E9" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#080C16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cdBackCardGrad" x1="16" y1="12" x2="46" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0891B2"/>
+    </linearGradient>
+    <linearGradient id="cdFrontCardGrad" x1="18" y1="14" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCD34D"/>
+      <stop offset="48%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <filter id="cdCardShadow" x="11" y="11" width="44" height="50" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="-1.5" dy="3" stdDeviation="2.5" flood-color="#030712" flood-opacity="0.45"/>
+    </filter>
   </defs>
-  <rect x="14" y="8" width="40" height="44" rx="10" fill="#0D9488" fill-opacity="0.2" transform="rotate(6 34 30)"/>
-  <rect x="10" y="12" width="40" height="44" rx="10" fill="url(#cacheDeckGrad)"/>
-  <path d="M33 21L23 35H30L27 45L39 30H32L33 21Z" fill="#FFFFFF"/>
+
+  <!-- Continuous-curvature Apple-style squircle base -->
+  <path
+    d="M32 2 C49.5 2 55.2 2 58.6 5.4 C62 8.8 62 14.5 62 32 C62 49.5 62 55.2 58.6 58.6 C55.2 62 49.5 62 32 62 C14.5 62 8.8 62 5.4 58.6 C2 55.2 2 49.5 2 32 C2 14.5 2 8.8 5.4 5.4 C8.8 2 14.5 2 32 2 Z"
+    fill="url(#cdBaseGrad)"
+  />
+  <path
+    d="M32 2 C49.5 2 55.2 2 58.6 5.4 C62 8.8 62 14.5 62 32 C62 49.5 62 55.2 58.6 58.6 C55.2 62 49.5 62 32 62 C14.5 62 8.8 62 5.4 58.6 C2 55.2 2 49.5 2 32 C2 14.5 2 8.8 5.4 5.4 C8.8 2 14.5 2 32 2 Z"
+    fill="url(#cdAmbientGlow)"
+  />
+  <path
+    d="M32 2.6 C49.2 2.6 54.8 2.6 58.1 5.9 C61.4 9.2 61.4 14.8 61.4 32 C61.4 49.2 61.4 54.8 58.1 58.1 C54.8 61.4 49.2 61.4 32 61.4 C14.8 61.4 9.2 61.4 5.9 58.1 C2.6 54.8 2.6 49.2 2.6 32 C2.6 14.8 2.6 9.2 5.9 5.9 C9.2 2.6 14.8 2.6 32 2.6 Z"
+    stroke="#FFFFFF"
+    stroke-opacity="0.14"
+    stroke-width="1.2"
+  />
+
+  <!-- Back Deck Card (Teal/Cyan glass layer) -->
+  <g transform="rotate(-10 31 32)">
+    <rect x="16" y="14" width="29" height="35" rx="6.5" fill="url(#cdBackCardGrad)" fill-opacity="0.88"/>
+    <rect x="16.45" y="14.45" width="28.1" height="34.1" rx="6.05" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="0.9"/>
+  </g>
+
+  <!-- Front Focus Card (Amber-Coral) + Recall Spark -->
+  <g transform="rotate(5 34 33)" filter="url(#cdCardShadow)">
+    <rect x="19" y="15" width="29" height="35" rx="6.5" fill="url(#cdFrontCardGrad)"/>
+    <rect x="19.45" y="15.45" width="28.1" height="34.1" rx="6.05" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="0.9"/>
+    <path
+      d="M35.2 23.2 L27.3 33.8 C27.0 34.2 27.3 34.8 27.8 34.8 H32.6 L30.7 42.3 C30.5 42.9 31.3 43.3 31.7 42.8 L39.7 32.1 C40.0 31.7 39.7 31.1 39.2 31.1 H34.4 L36.2 23.7 C36.4 23.1 35.6 22.7 35.2 23.2 Z"
+      fill="#FFFFFF"
+    />
+  </g>
 </svg>

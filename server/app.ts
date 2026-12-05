@@ -9,6 +9,7 @@ import { cardRoutes } from "./routes/cards.js";
 import { uploadRoutes } from "./routes/upload.js";
 import { statsRoutes } from "./routes/stats.js";
 import { shareRoutes } from "./routes/shares.js";
+import { ogRoutes } from "./routes/og.js";
 
 const app = new Hono().basePath("/api");
 
@@ -137,6 +138,7 @@ app.route("/", cardRoutes);
 app.route("/", uploadRoutes);
 app.route("/", statsRoutes);
 app.route("/", shareRoutes);
+app.route("/", ogRoutes);
 
 app.notFound((c) => {
   const requestId = c.get("requestId") || createRequestId();

@@ -1,14 +1,102 @@
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
+# CacheDeck robots.txt — Allow public pages & rich social preview bots, protect private app/API routes
 
 User-agent: Twitterbot
 Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
 
 User-agent: facebookexternalhit
 Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: Discordbot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: Slackbot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: LinkedInBot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: WhatsApp
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: TelegramBot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: Applebot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: Googlebot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+
+User-agent: Bingbot
+Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
 
 User-agent: *
 Allow: /
+Allow: /shared/
+Allow: /api/og/
+Allow: /og-image.png
+Allow: /logo.svg
+Allow: /assets/
+Disallow: /api/auth/
+Disallow: /api/decks/
+Disallow: /api/cards/
+Disallow: /api/upload/
+Disallow: /api/stats/
+Disallow: /api/profile/
+Disallow: /auth/
+Disallow: /profile
+Disallow: /upload
+Disallow: /study/
+Disallow: /decks
+
+Sitemap: https://cachedeck.vercel.app/sitemap.xml

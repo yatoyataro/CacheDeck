@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Moon, Sun, Plus, BookOpen, LayoutDashboard } from "lucide-react";
-import { Lightning } from "@phosphor-icons/react";
+import { BrandLogo } from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthDialog } from "@/components/AuthDialog";
@@ -53,9 +53,7 @@ export const Header = () => {
           onClick={() => navigate("/")}
           className="flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg pr-2"
         >
-          <div className="w-9 h-9 rounded-xl gradient-primary flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
-            <Lightning weight="duotone" className="w-5 h-5 text-primary-foreground" />
-          </div>
+          <BrandLogo className="w-9 h-9 drop-shadow-sm group-hover:scale-105 transition-transform duration-200" />
           <div className="text-left">
             <span className="font-display font-bold text-lg tracking-tight block leading-none">
               <span className="text-primary">Cache</span>Deck

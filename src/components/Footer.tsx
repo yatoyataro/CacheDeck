@@ -1,5 +1,6 @@
 import { Target, Github, ExternalLink, Cookie } from "lucide-react";
 import { Link } from "react-router-dom";
+import { BrandLogo } from "./BrandLogo";
 import { openCookieSettings } from "./CookieConsent";
 
 export const Footer = () => {
@@ -30,7 +31,10 @@ export const Footer = () => {
 
           {/* About CacheDeck */}
           <div>
-            <h3 className="text-base font-semibold mb-3">About CacheDeck</h3>
+            <h3 className="text-base font-semibold mb-3 flex items-center gap-2">
+              <BrandLogo className="w-5 h-5 shrink-0" />
+              About CacheDeck
+            </h3>
             <div className="space-y-2 text-xs sm:text-sm text-muted-foreground">
               <p>
                 A modern flashcard and quiz studio designed to turn dense notes and documents into effortless recall.

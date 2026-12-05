@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2, Eye, EyeOff } from "lucide-react";
+import { BrandLogo } from "@/components/BrandLogo";
 
 interface AuthDialogProps {
   open: boolean;
@@ -121,7 +122,10 @@ export function AuthDialog({ open, onOpenChange }: AuthDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Welcome to CacheDeck</DialogTitle>
+          <div className="flex items-center gap-2.5 mb-1">
+            <BrandLogo className="w-9 h-9 shrink-0" />
+            <DialogTitle>Welcome to CacheDeck</DialogTitle>
+          </div>
           <DialogDescription>
             Sign in or create an account to sync decks, AI generation, and spaced-repetition progress.
           </DialogDescription>
