@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildModelChain,
   classifyNimError,
+  computeAutoChunkCardBounds,
   NIM_MODELS,
   parseAndValidateCards,
   salvageCardObjects,
@@ -118,6 +119,21 @@ describe("AI pipeline", () => {
     ).join("\n\n");
     const chunks = chunkDocumentText(longText, 45_000, 2);
     expect(chunks.length).toBe(2);
+
+    // Larger card counts fan out into <=13 cards per chunk (35 -> 3, 50 -> 4)
+    expect(splitForGeneration(mediumText, 35)).toHaveLength(3);
+    expect(splitForGeneration(mediumText, 50)).toHaveLength(4);
+
+    // Auto mode scales chunk count with document length (1..5 chunks)
+    expect(splitForGeneration("Short note ".repeat(40), "auto")).toHaveLength(1);
+    expect(splitForGeneration("Medium note ".repeat(350), "auto")).toHaveLength(2);
+    expect(splitForGeneration(mediumText, "auto")).toHaveLength(4);
+    expect(splitForGeneration(longText, "auto")).toHaveLength(5);
+
+    // Auto card bounds scale sensibly and cap at 14 per chunk
+    expect(computeAutoChunkCardBounds(900)).toEqual({ min: 3, max: 4 });
+    expect(computeAutoChunkCardBounds(3_000)).toEqual({ min: 3, max: 10 });
+    expect(computeAutoChunkCardBounds(24_000)).toEqual({ min: 3, max: 14 });
   });
 
   it("builds model chains with Nemotron Lightning as primary or immediate fallback", () => {

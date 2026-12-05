@@ -4,11 +4,11 @@ import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/ch
 import { z } from "zod";
 import { getEnv } from "../env.js";
 import { AppError, logInfo, logWarn } from "../logger.js";
-import { chunkDocumentText } from "./extractText.js";
 
 export type NimModelPreset = "balanced" | "fast" | "deep";
 export type DifficultyLevel = "mixed" | "foundational" | "exam";
 export type CardStyle = "multiple_choice" | "flashcard" | "mixed";
+export type CardCountTarget = number | "auto";
 
 export const NIM_MODELS: Record<NimModelPreset, string> = {
   fast: "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -288,36 +288,96 @@ export function parseAndValidateCards(rawText: string): GeneratedCard[] {
   return cards;
 }
 
+function splitIntoBalancedChunks(
+  clean: string,
+  chunkCount: number,
+  maxChunkChars = 24_000
+): string[] {
+  if (chunkCount <= 1) {
+    return [clean.slice(0, maxChunkChars)];
+  }
+
+  const chunks: string[] = [];
+  let start = 0;
+
+  for (let i = 1; i < chunkCount; i++) {
+    const target = Math.floor((clean.length * i) / chunkCount);
+    const searchStart = Math.max(start + 200, target - 800);
+    const searchEnd = Math.min(clean.length - 200, target + 800);
+
+    let splitAt = target;
+    if (searchEnd > searchStart) {
+      const window = clean.slice(searchStart, searchEnd);
+      const midInWindow = target - searchStart;
+      let relIdx = window.indexOf("\n\n", Math.max(0, midInWindow - 300));
+      if (relIdx === -1) relIdx = window.indexOf("\n\n");
+      if (relIdx === -1) relIdx = window.indexOf("\n", Math.max(0, midInWindow - 200));
+      if (relIdx === -1) relIdx = window.indexOf("\n");
+      if (relIdx === -1) relIdx = window.indexOf(" ", Math.max(0, midInWindow - 100));
+      if (relIdx !== -1) {
+        splitAt = searchStart + relIdx;
+      }
+    }
+
+    const slice = clean.slice(start, splitAt).trim();
+    if (slice) {
+      chunks.push(slice.slice(0, maxChunkChars));
+    }
+    start = splitAt;
+  }
+
+  const tail = clean.slice(start).trim();
+  if (tail) {
+    chunks.push(tail.slice(0, maxChunkChars));
+  }
+
+  return chunks.length > 0 ? chunks : [clean.slice(0, maxChunkChars)];
+}
+
 /**
- * Split documents into 1 chunk (<=15 cards & <=45k chars) or 2 balanced halves
- * for >=16 cards or long documents (>45k chars) so chunks run in parallel.
+ * Split documents into balanced chunks so each NIM call handles at most ~13 cards,
+ * keeping 35-card and 50-card generations fast enough for Vercel's 60s limit.
  */
-export function splitForGeneration(text: string, targetCount: number): string[] {
+export function splitForGeneration(
+  text: string,
+  targetCount: CardCountTarget
+): string[] {
   const clean = text.trim();
   if (!clean) return [];
-  if (clean.length > 45_000) {
-    return chunkDocumentText(clean, 45_000, 2);
+
+  let desiredChunks = 1;
+  if (targetCount === "auto") {
+    if (clean.length >= 45_000) desiredChunks = 5;
+    else if (clean.length >= 20_000) desiredChunks = 4;
+    else if (clean.length >= 8_000) desiredChunks = 3;
+    else if (clean.length >= 2_500) desiredChunks = 2;
+    else desiredChunks = 1;
+  } else {
+    const chunksByCount = Math.min(5, Math.max(1, Math.ceil(targetCount / 13)));
+    const chunksByLength =
+      clean.length > 28_000 ? Math.min(5, Math.ceil(clean.length / 24_000)) : 1;
+    desiredChunks = Math.max(chunksByCount, chunksByLength);
   }
-  if (targetCount >= 16 && clean.length >= 1_200) {
-    const mid = Math.floor(clean.length / 2);
-    const searchStart = Math.max(0, mid - 600);
-    const searchEnd = Math.min(clean.length, mid + 600);
-    const window = clean.slice(searchStart, searchEnd);
-    let relIdx = window.indexOf("\n\n");
-    if (relIdx === -1) relIdx = window.indexOf("\n");
-    if (relIdx === -1) relIdx = window.indexOf(" ", Math.floor(window.length / 2));
-    const splitAt = relIdx !== -1 ? searchStart + relIdx : mid;
-    const first = clean.slice(0, splitAt).trim();
-    const second = clean.slice(splitAt).trim();
-    if (first && second) return [first, second];
-  }
-  return [clean];
+
+  const maxChunksByText = Math.max(1, Math.floor(clean.length / 600));
+  const finalChunks = Math.min(desiredChunks, maxChunksByText);
+
+  return splitIntoBalancedChunks(clean, finalChunks, 24_000);
+}
+
+export function computeAutoChunkCardBounds(chunkLength: number): {
+  min: number;
+  max: number;
+} {
+  const max = Math.max(4, Math.min(14, Math.round(chunkLength / 300)));
+  const min = Math.max(1, Math.min(3, max));
+  return { min, max };
 }
 
 export interface GenerateCardsOptions {
   text: string;
   preset?: NimModelPreset;
-  targetCount?: number;
+  targetCount?: CardCountTarget;
   difficulty?: DifficultyLevel;
   cardStyle?: CardStyle;
   requestId?: string;
@@ -327,6 +387,7 @@ export interface GenerateCardsResult {
   cards: GeneratedCard[];
   modelUsed: string;
   fallbackUsed: boolean;
+  partial?: boolean;
 }
 
 export function buildModelChain(preset?: NimModelPreset, envDefault?: string): string[] {
@@ -403,9 +464,11 @@ export function classifyNimError(err: unknown, preset?: NimModelPreset): AppErro
   );
 }
 
+type ChunkCountSpec = number | { mode: "auto"; min: number; max: number };
+
 function buildPrompts(
   chunkText: string,
-  count: number,
+  countSpec: ChunkCountSpec,
   difficulty: DifficultyLevel,
   cardStyle: CardStyle
 ) {
@@ -423,6 +486,11 @@ function buildPrompts(
         ? "Focus on challenging exam-level scenarios, edge cases, comparisons, and multi-step reasoning."
         : "Blend recall, conceptual understanding, application, and compare/contrast questions (Bloom's taxonomy).";
 
+  const countInstruction =
+    typeof countSpec === "number"
+      ? `Generate ${countSpec} high-quality study cards strictly grounded in the source material below.`
+      : `Analyze the source material below and decide the optimal number of high-quality study cards (between ${countSpec.min} and ${countSpec.max} cards) needed to cover every distinct, testable concept, definition, fact, and relationship in this excerpt. Generate only as many cards as the material genuinely supports—never pad with repetitive or trivial questions, and never invent facts outside the text.`;
+
   const systemPrompt = `You are an expert instructional designer and educator.
 Respond with ONLY valid JSON matching the exact schema below—no markdown fences, no commentary, no extra keys.
 Schema:
@@ -431,7 +499,7 @@ Schema:
     {
       "question": "Clear, unambiguous question",
       "answer": "Concise, accurate correct answer",
-      "explanation": "1-2 sentence explanation of why this answer is correct",
+      "explanation": "1 concise sentence explaining why this answer is correct",
       "type": "multiple_choice",
       "options": ["Correct answer", "Plausible distractor 1", "Plausible distractor 2", "Plausible distractor 3"],
       "tags": ["topic1", "topic2"]
@@ -439,7 +507,7 @@ Schema:
   ]
 }`;
 
-  const userPrompt = `Generate ${count} high-quality study cards strictly grounded in the source material below.
+  const userPrompt = `${countInstruction}
 
 Rules:
 1. ${styleInstruction}
@@ -449,7 +517,7 @@ Rules:
    - Keep all 4 options similar in length, detail, and grammatical form (within ~25% length parity so the correct answer is never obvious).
    - Never use "All of the above" or "None of the above".
    - Place the correct answer FIRST in "options" and also in "answer".
-4. Include a helpful 1-2 sentence "explanation" for every card.
+4. Include a concise 1-sentence "explanation" for every card.
 5. Add 1-3 short lowercase topic "tags" per card.
 
 Source Material:
@@ -487,12 +555,19 @@ export async function generateCardsWithNim(
   }
 
   const preset: NimModelPreset = options.preset || "fast";
-  const targetCount = Math.max(5, Math.min(60, options.targetCount || 20));
+  const isAuto = options.targetCount === "auto";
+  const fixedTarget = isAuto
+    ? null
+    : Math.max(5, Math.min(60, Number(options.targetCount) || 20));
+  const maxTotalCards = fixedTarget ?? 60;
   const difficulty: DifficultyLevel = options.difficulty || "mixed";
   const cardStyle: CardStyle = options.cardStyle || "multiple_choice";
   const requestId = options.requestId;
 
-  const chunks = splitForGeneration(options.text, targetCount);
+  const chunks = splitForGeneration(
+    options.text,
+    isAuto ? "auto" : (fixedTarget as number)
+  );
   if (chunks.length === 0) {
     throw new AppError("Source text is empty.", 422, "EMPTY_SOURCE_TEXT", "ai_generate", false);
   }
@@ -505,10 +580,22 @@ export async function generateCardsWithNim(
 
   const modelsToTry = buildModelChain(preset, env.nvidiaDefaultModel);
   const primaryModel = modelsToTry[0];
-  const perChunkCount = Math.max(5, Math.ceil(targetCount / chunks.length));
-  const maxTokens = Math.min(4096, Math.max(2048, perChunkCount * 170));
 
-  const totalBudgetMs = 46_000;
+  const getChunkCountSpec = (chunk: string, idx: number): { countSpec: ChunkCountSpec; maxCards: number } => {
+    if (!isAuto && fixedTarget !== null) {
+      const base = Math.floor(fixedTarget / chunks.length);
+      const rem = fixedTarget % chunks.length;
+      const n = Math.max(1, base + (idx < rem ? 1 : 0));
+      return { countSpec: n, maxCards: n };
+    }
+    const bounds = computeAutoChunkCardBounds(chunk.length);
+    return {
+      countSpec: { mode: "auto", min: bounds.min, max: bounds.max },
+      maxCards: bounds.max,
+    };
+  };
+
+  const totalBudgetMs = 48_000;
   const deadlineAt = Date.now() + totalBudgetMs;
 
   const attemptModelCall = async (
@@ -517,10 +604,12 @@ export async function generateCardsWithNim(
     systemPrompt: string,
     userPrompt: string,
     attemptTimeoutMs: number,
-    temperature: number
+    temperature: number,
+    chunkMaxCards: number
   ): Promise<GeneratedCard[]> => {
     const attemptStart = Date.now();
     const remainingMs = deadlineAt - attemptStart;
+    const maxTokens = Math.min(4096, Math.max(1800, chunkMaxCards * 190));
     logInfo("nim.attempt_start", {
       requestId,
       chunkIndex,
@@ -528,7 +617,7 @@ export async function generateCardsWithNim(
       model,
       attemptTimeoutMs,
       remainingMs,
-      targetCount: perChunkCount,
+      targetCount: isAuto ? `auto(<= ${chunkMaxCards})` : chunkMaxCards,
       temperature,
     });
 
@@ -626,9 +715,10 @@ export async function generateCardsWithNim(
     chunk: string,
     chunkIndex: number
   ): Promise<{ cards: GeneratedCard[]; modelUsed: string }> => {
+    const { countSpec, maxCards } = getChunkCountSpec(chunk, chunkIndex);
     const { systemPrompt, userPrompt } = buildPrompts(
       chunk,
-      perChunkCount,
+      countSpec,
       difficulty,
       cardStyle
     );
@@ -656,7 +746,9 @@ export async function generateCardsWithNim(
 
       const attemptTimeoutMs =
         model === NIM_MODELS.fast
-          ? Math.min(35_000, Math.max(8_000, remainingMs - 1_000))
+          ? preset === "fast"
+            ? Math.min(42_000, Math.max(8_000, remainingMs - 1_000))
+            : Math.min(35_000, Math.max(8_000, remainingMs - 1_000))
           : idx === modelsToTry.length - 1
             ? Math.max(8_000, remainingMs - 1_000)
             : Math.min(22_000, Math.floor(remainingMs * 0.52));
@@ -668,7 +760,8 @@ export async function generateCardsWithNim(
           systemPrompt,
           userPrompt,
           attemptTimeoutMs,
-          0.35
+          0.35,
+          maxCards
         );
         return { cards, modelUsed: model };
       } catch (err) {
@@ -692,7 +785,8 @@ export async function generateCardsWithNim(
               systemPrompt,
               userPrompt,
               Math.max(8_000, retryRemaining - 1_000),
-              0.15
+              0.15,
+              maxCards
             );
             return { cards: retryCards, modelUsed: model };
           } catch (retryErr) {
@@ -705,15 +799,35 @@ export async function generateCardsWithNim(
     throw classifyNimError(lastError, preset);
   };
 
-  const chunkResults = await Promise.all(
+  const settled = await Promise.allSettled(
     chunks.map((chunk, idx) => processChunk(chunk, idx))
   );
+
+  const chunkResults: Array<{ cards: GeneratedCard[]; modelUsed: string }> = [];
+  const rejectedErrors: AppError[] = [];
+
+  for (const outcome of settled) {
+    if (outcome.status === "fulfilled") {
+      chunkResults.push(outcome.value);
+    } else {
+      const classified = classifyNimError(outcome.reason, preset);
+      if (classified.code === "AI_AUTH_ERROR") {
+        throw classified;
+      }
+      rejectedErrors.push(classified);
+    }
+  }
+
+  if (chunkResults.length === 0) {
+    throw rejectedErrors[0] || classifyNimError(new Error("AI generation failed"), preset);
+  }
 
   const allCards = chunkResults.flatMap((r) => r.cards);
   const modelUsed = chunkResults[0]?.modelUsed || primaryModel;
   const fallbackUsed = chunkResults.some((r) => r.modelUsed !== primaryModel);
+  const partial = rejectedErrors.length > 0;
 
-  // Deduplicate across chunks and cap at targetCount
+  // Deduplicate across chunks and cap at maxTotalCards
   const deduped: GeneratedCard[] = [];
   const seen = new Set<string>();
   for (const card of allCards) {
@@ -721,12 +835,22 @@ export async function generateCardsWithNim(
     if (seen.has(key)) continue;
     seen.add(key);
     deduped.push(card);
-    if (deduped.length >= targetCount) break;
+    if (deduped.length >= maxTotalCards) break;
+  }
+
+  if (partial) {
+    logWarn("nim.partial_chunks_failed", {
+      requestId,
+      chunksSucceeded: chunkResults.length,
+      chunksFailed: rejectedErrors.length,
+      cardsCollected: deduped.length,
+    });
   }
 
   return {
     cards: deduped,
     modelUsed,
     fallbackUsed,
+    partial,
   };
 }

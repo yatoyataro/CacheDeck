@@ -20,6 +20,7 @@ import {
   processNotesWithAI,
   processUploadWithAI,
   uploadFile,
+  type CardCountOption,
   type CardInput,
   type CardStyle,
   type DifficultyLevel,
@@ -64,8 +65,8 @@ interface AiConfigPanelProps {
   idPrefix: string;
   preset: NimModelPreset;
   setPreset: (val: NimModelPreset) => void;
-  cardCount: number;
-  setCardCount: (val: number) => void;
+  cardCount: CardCountOption;
+  setCardCount: (val: CardCountOption) => void;
   difficulty: DifficultyLevel;
   setDifficulty: (val: DifficultyLevel) => void;
   cardStyle: CardStyle;
@@ -138,15 +139,16 @@ function AiConfigPanel({
           <select
             id={`${idPrefix}-count`}
             name="cardCount"
-            value={cardCount}
-            onChange={(e) => setCardCount(Number(e.target.value))}
+            value={String(cardCount)}
+            onChange={(e) => setCardCount(e.target.value === "auto" ? "auto" : Number(e.target.value))}
             className="w-full h-9 rounded-lg border border-input bg-background px-2.5 text-xs"
             disabled={loading}
           >
-            <option value={10}>10 cards</option>
-            <option value={20}>20 cards</option>
-            <option value={35}>35 cards</option>
-            <option value={50}>50 cards</option>
+            <option value="auto">Auto · AI decides</option>
+            <option value="10">10 cards</option>
+            <option value="20">20 cards</option>
+            <option value="35">35 cards</option>
+            <option value="50">50 cards</option>
           </select>
         </div>
 
@@ -210,7 +212,7 @@ const Upload = () => {
 
   // AI options
   const [preset, setPreset] = useState<NimModelPreset>("fast");
-  const [cardCount, setCardCount] = useState<number>(20);
+  const [cardCount, setCardCount] = useState<CardCountOption>("auto");
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("mixed");
   const [cardStyle, setCardStyle] = useState<CardStyle>("multiple_choice");
 
@@ -276,9 +278,11 @@ const Upload = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
     toast({
       title: "Deck created!",
-      description: res.fallback_used
-        ? `Generated ${res.cards_created} cards using fallback model ${res.model_used}.`
-        : `Generated ${res.cards_created} cards using ${res.model_used}.`,
+      description: res.partial
+        ? `Generated ${res.cards_created} cards using ${res.model_used} (some sections timed out, completed cards saved).`
+        : res.fallback_used
+          ? `Generated ${res.cards_created} cards using fallback model ${res.model_used}.`
+          : `Generated ${res.cards_created} cards using ${res.model_used}.`,
     });
     navigate(`/study/${res.deck_id || target.deckId}`);
   };
@@ -382,9 +386,11 @@ const Upload = () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
       toast({
         title: "Deck created!",
-        description: res.fallback_used
-          ? `Generated ${res.cards_created} cards using fallback model ${res.model_used}.`
-          : `Generated ${res.cards_created} cards using ${res.model_used}.`,
+        description: res.partial
+          ? `Generated ${res.cards_created} cards using ${res.model_used} (some sections timed out, completed cards saved).`
+          : res.fallback_used
+            ? `Generated ${res.cards_created} cards using fallback model ${res.model_used}.`
+            : `Generated ${res.cards_created} cards using ${res.model_used}.`,
       });
       navigate(`/study/${res.deck_id}`);
     } catch (err) {

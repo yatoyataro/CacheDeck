@@ -20,7 +20,7 @@ const uuidParam = z.string().uuid("Invalid upload ID");
 
 const aiOptionsSchema = z.object({
   preset: z.enum(["balanced", "fast", "deep"]).optional().default("fast"),
-  count: z.number().int().min(5).max(60).optional().default(20),
+  count: z.union([z.literal("auto"), z.number().int().min(5).max(60)]).optional().default(20),
   difficulty: z.enum(["mixed", "foundational", "exam"]).optional().default("mixed"),
   cardStyle: z.enum(["multiple_choice", "flashcard", "mixed"]).optional().default("multiple_choice"),
 });
@@ -218,7 +218,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
 
     stage = "ai_generate";
     const tAi = Date.now();
-    const { cards, modelUsed, fallbackUsed } = await generateCardsWithNim({
+    const { cards, modelUsed, fallbackUsed, partial } = await generateCardsWithNim({
       text: extracted.text,
       preset: opts.preset,
       targetCount: opts.count,
@@ -240,6 +240,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
           model_used: modelUsed,
           fallback_used: fallbackUsed,
+          partial: Boolean(partial),
           cards_created: createdCards.length,
           extracted_chars: extracted.charCount,
           page_count: extracted.pageCount ?? null,
@@ -253,6 +254,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
       deckId: upload.deck_id,
       modelUsed,
       fallbackUsed,
+      partial: Boolean(partial),
       cardsCreated: createdCards.length,
       aiMs,
       dbMs: Date.now() - tDb,
@@ -266,6 +268,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
       cards_created: createdCards.length,
       model_used: modelUsed,
       fallback_used: fallbackUsed,
+      partial: Boolean(partial),
       cards: createdCards,
     });
   } catch (err) {
@@ -329,7 +332,7 @@ uploadRoutes.post("/upload/process-notes", requireAuth, async (c) => {
 
   const { notes, deckName, deckDescription, preset, count, difficulty, cardStyle } = parsed.data;
 
-  const { cards, modelUsed, fallbackUsed } = await generateCardsWithNim({
+  const { cards, modelUsed, fallbackUsed, partial } = await generateCardsWithNim({
     text: notes,
     preset,
     targetCount: count,
@@ -352,6 +355,7 @@ uploadRoutes.post("/upload/process-notes", requireAuth, async (c) => {
     deckId: deck.id,
     modelUsed,
     fallbackUsed,
+    partial: Boolean(partial),
     cardsCreated: createdCards.length,
     durationMs: Date.now() - startMs,
   });
@@ -363,6 +367,7 @@ uploadRoutes.post("/upload/process-notes", requireAuth, async (c) => {
       cards_created: createdCards.length,
       model_used: modelUsed,
       fallback_used: fallbackUsed,
+      partial: Boolean(partial),
       cards: createdCards,
     },
     201

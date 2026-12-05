@@ -21,9 +21,11 @@ export interface CreateDeckWithCardsInput {
   cards: CardInput[];
 }
 
+export type CardCountOption = "auto" | number;
+
 export interface AiGenerationOptions {
   preset?: NimModelPreset;
-  count?: number;
+  count?: CardCountOption;
   difficulty?: DifficultyLevel;
   cardStyle?: CardStyle;
 }
@@ -60,6 +62,7 @@ export async function processUploadWithAI(
     cards_created: number;
     model_used: string;
     fallback_used?: boolean;
+    partial?: boolean;
     cards: any[];
   }>(`/api/upload/${uploadId}/process`, {
     method: "POST",
@@ -79,6 +82,7 @@ export async function processNotesWithAI(
     cards_created: number;
     model_used: string;
     fallback_used?: boolean;
+    partial?: boolean;
     cards: any[];
   }>("/api/upload/process-notes", {
     method: "POST",
