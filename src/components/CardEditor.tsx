@@ -20,11 +20,10 @@ interface CardEditorProps {
   deckId: string;
   cards: CardType[];
   onCardsUpdate: (cards: CardType[]) => void;
-  onStartStudying: () => void;
   isSharedDeck?: boolean; // Add flag to determine if this is a shared deck
 }
 
-export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSharedDeck = false }: CardEditorProps) => {
+export const CardEditor = ({ deckId, cards, onCardsUpdate, isSharedDeck = false }: CardEditorProps) => {
   const { toast } = useToast();
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editedCard, setEditedCard] = useState<CardType | null>(null);
@@ -257,9 +256,6 @@ export const CardEditor = ({ deckId, cards, onCardsUpdate, onStartStudying, isSh
             {cards.length} card{cards.length !== 1 ? 's' : ''} in this deck
           </p>
         </div>
-        <Button onClick={onStartStudying} variant="gradient" size="lg">
-          Start Studying
-        </Button>
       </div>
 
       <div className="space-y-4">

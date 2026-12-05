@@ -69,6 +69,8 @@ const Study = () => {
   const [cardStartTime, setCardStartTime] = useState<number>(Date.now());
   const [pendingSaveCount, setPendingSaveCount] = useState(0);
   const [deleting, setDeleting] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const pendingSavesRef = useRef<Set<Promise<unknown>>>(new Set());
 
   const canQuery = Boolean(!authLoading && user && deckId);
@@ -415,7 +417,13 @@ const Study = () => {
             Back to Dashboard
           </Button>
 
-          <AlertDialog>
+          <AlertDialog
+            open={deleteDialogOpen}
+            onOpenChange={(open) => {
+              setDeleteDialogOpen(open);
+              if (!open) setDeleteConfirmed(false);
+            }}
+          >
             <AlertDialogTrigger asChild>
               <Button
                 variant="ghost"
@@ -433,14 +441,29 @@ const Study = () => {
                 <AlertDialogDescription>
                   {isSharedDeck
                     ? `Remove "${deck.name}" from your shared decks?`
-                    : `Permanently delete "${deck.name}" and all ${deckCards.length} cards?`}
+                    : `Permanently delete "${deck.name}" and all ${deckCards.length} cards? This cannot be undone.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
+              <div className="flex items-start gap-2.5 rounded-lg border border-border/80 bg-muted/40 p-3">
+                <input
+                  id="confirm-delete-deck"
+                  type="checkbox"
+                  checked={deleteConfirmed}
+                  onChange={(e) => setDeleteConfirmed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-input accent-destructive cursor-pointer shrink-0"
+                />
+                <Label htmlFor="confirm-delete-deck" className="text-sm font-normal leading-snug cursor-pointer">
+                  {isSharedDeck
+                    ? "I understand this deck will be removed from my shared list."
+                    : `I understand this will permanently delete "${deck.name}" and all ${deckCards.length} cards.`}
+                </Label>
+              </div>
               <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
                 <AlertDialogAction
+                  disabled={!deleteConfirmed || deleting}
                   onClick={handleDeleteOrRemove}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:pointer-events-none"
                 >
                   {isSharedDeck ? "Remove" : "Delete"}
                 </AlertDialogAction>
@@ -451,12 +474,15 @@ const Study = () => {
 
         {!isStudying ? (
           <div className="space-y-6 animate-enter-up">
-            <DeckStatsCard deckId={deckId!} />
+            <DeckStatsCard
+              deckId={deckId!}
+              onStartStudying={handleStartStudying}
+              canStudy={deckCards.length > 0}
+            />
             <CardEditor
               deckId={deckId!}
               cards={deckCards}
               onCardsUpdate={setDeckCardsCache}
-              onStartStudying={handleStartStudying}
               isSharedDeck={isSharedDeck}
             />
           </div>

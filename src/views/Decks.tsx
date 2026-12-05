@@ -22,6 +22,16 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { ShareButton } from "@/components/ShareButton";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -67,6 +77,15 @@ const Decks = () => {
   const [importFormat, setImportFormat] = useState<"json" | "csv" | "tsv">("csv");
   const [importContent, setImportContent] = useState("");
   const [importing, setImporting] = useState(false);
+
+  // Delete confirmation dialog state
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+    cardCount: number;
+  } | null>(null);
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const uid = user?.id;
   const decksCacheKey = `decks:${uid || "anon"}`;
@@ -177,21 +196,26 @@ const Decks = () => {
     }
   };
 
-  const handleDelete = async (deckId: string, deckName: string) => {
-    if (!confirm(`Delete "${deckName}" permanently? This cannot be undone.`)) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget || !deleteConfirmed || deleting) return;
+    setDeleting(true);
     try {
-      await deleteDeck(deckId);
-      const next = decks.filter((d) => d.id !== deckId);
+      await deleteDeck(deleteTarget.id);
+      const next = decks.filter((d) => d.id !== deleteTarget.id);
       queryClient.setQueryData(queryKeys.decks(uid), next);
       writeSessionCache(decksCacheKey, next);
       queryClient.invalidateQueries({ queryKey: queryKeys.userStats(uid) });
       toast({ title: "Deck deleted" });
+      setDeleteTarget(null);
+      setDeleteConfirmed(false);
     } catch (err) {
       toast({
         title: "Delete failed",
         description: err instanceof Error ? err.message : "Could not delete deck",
         variant: "destructive",
       });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -406,7 +430,14 @@ const Decks = () => {
                         title="Delete deck"
                         aria-label="Delete deck"
                         className="text-destructive hover:text-destructive"
-                        onClick={() => handleDelete(deck.id, deck.name)}
+                        onClick={() => {
+                          setDeleteConfirmed(false);
+                          setDeleteTarget({
+                            id: deck.id,
+                            name: deck.name,
+                            cardCount: deck.card_count,
+                          });
+                        }}
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
@@ -461,6 +492,54 @@ const Decks = () => {
           </div>
         )}
       </main>
+
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+            setDeleteConfirmed(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget
+                ? `Permanently delete "${deleteTarget.name}" and all ${deleteTarget.cardCount} cards? This cannot be undone.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex items-start gap-2.5 rounded-lg border border-border/80 bg-muted/40 p-3">
+            <input
+              id="confirm-delete-deck-list"
+              type="checkbox"
+              checked={deleteConfirmed}
+              onChange={(e) => setDeleteConfirmed(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-input accent-destructive cursor-pointer shrink-0"
+            />
+            <Label htmlFor="confirm-delete-deck-list" className="text-sm font-normal leading-snug cursor-pointer">
+              {deleteTarget
+                ? `I understand this will permanently delete "${deleteTarget.name}" and all ${deleteTarget.cardCount} cards.`
+                : ""}
+            </Label>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!deleteConfirmed || deleting}
+              onClick={(e) => {
+                e.preventDefault();
+                confirmDelete();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:pointer-events-none"
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Footer />
       <BottomNavigation />
