@@ -4,8 +4,10 @@ import { renderSharedDeckMetaHtml } from "../server/og/renderOg.js";
 
 const shareMetaApp = new Hono();
 
-shareMetaApp.get("/api/share-meta", async (c) => {
-  const token = (c.req.query("token") || "").trim();
+shareMetaApp.get("*", async (c) => {
+  const queryToken = (c.req.query("token") || "").trim();
+  const pathMatch = c.req.path.match(/^\/shared\/([^/?#]+)/);
+  const token = queryToken || (pathMatch?.[1] ? decodeURIComponent(pathMatch[1]) : "");
   const url = new URL(c.req.url);
   const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "") || "https";
   const host = c.req.header("x-forwarded-host") || c.req.header("host") || url.host || "cachedeck.vercel.app";
