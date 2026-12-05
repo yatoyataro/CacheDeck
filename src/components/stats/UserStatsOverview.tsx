@@ -3,141 +3,137 @@
  * Displays comprehensive user statistics on the Dashboard
  */
 
-import { useEffect, useState } from 'react'
-import { getUserStats, type UserStatistics } from '@/services/statsService'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Progress } from '@/components/ui/progress'
-import { Badge } from '@/components/ui/badge'
-import { 
-  BookOpen, 
-  Target, 
-  TrendingUp, 
-  Clock, 
-  Flame, 
+import { useQuery } from "@tanstack/react-query";
+import { getUserStats, type UserStatistics } from "@/services/statsService";
+import { useAuth } from "@/hooks/useAuth";
+import { useAnimatedNumber } from "@/hooks/useAnimatedNumber";
+import { queryKeys, readSessionCache, writeSessionCache } from "@/lib/queryCache";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { Badge } from "@/components/ui/badge";
+import { UserStatsSkeleton } from "@/components/ui/skeleton";
+import {
+  BookOpen,
+  Target,
+  TrendingUp,
+  Clock,
+  Flame,
   Flag,
   Calendar,
-  BarChart
-} from 'lucide-react'
+  BarChart,
+} from "lucide-react";
 
 export function UserStatsOverview() {
-  const [stats, setStats] = useState<UserStatistics | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { user } = useAuth();
+  const cacheKey = `user_stats:${user?.id || "anon"}`;
 
-  useEffect(() => {
-    loadStats()
-  }, [])
+  const { data: stats, isLoading, error } = useQuery<UserStatistics>({
+    queryKey: queryKeys.userStats(user?.id),
+    queryFn: async () => {
+      const fresh = await getUserStats();
+      writeSessionCache(cacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(user?.id),
+    initialData: () => readSessionCache<UserStatistics>(cacheKey),
+  });
 
-  const loadStats = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      const data = await getUserStats()
-      setStats(data)
-    } catch (err) {
-      console.error('Error loading user stats:', err)
-      setError(err instanceof Error ? err.message : 'Failed to load statistics')
-    } finally {
-      setLoading(false)
-    }
+  const overview = stats?.overview;
+  const performance = stats?.performance;
+
+  const animDecks = useAnimatedNumber(overview?.total_decks ?? 0);
+  const animProgress = useAnimatedNumber(overview?.study_progress_percentage ?? 0);
+  const animAccuracy = useAnimatedNumber(performance?.overall_accuracy ?? 0);
+  const animStreak = useAnimatedNumber(performance?.best_streak ?? 0);
+  const animHours = useAnimatedNumber(overview?.total_study_hours ?? 0);
+  const animFlagged = useAnimatedNumber(overview?.flagged_cards ?? 0);
+  const animDays = useAnimatedNumber(overview?.days_active_last_30 ?? 0);
+
+  if (isLoading && !stats) {
+    return <UserStatsSkeleton />;
   }
 
-  if (loading) {
-    return (
-      <div className="grid gap-3 sm:gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-        {[...Array(4)].map((_, i) => (
-          <Card key={i}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <div className="h-3 sm:h-4 w-20 sm:w-24 bg-muted animate-pulse rounded" />
-            </CardHeader>
-            <CardContent>
-              <div className="h-6 sm:h-8 w-12 sm:w-16 bg-muted animate-pulse rounded" />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    )
-  }
-
-  if (error) {
+  if (error && !stats) {
     return (
       <Card className="border-destructive">
         <CardHeader>
           <CardTitle className="text-destructive text-sm sm:text-base">Error Loading Statistics</CardTitle>
-          <CardDescription className="text-xs sm:text-sm">{error}</CardDescription>
+          <CardDescription className="text-xs sm:text-sm">
+            {error instanceof Error ? error.message : "Failed to load statistics"}
+          </CardDescription>
         </CardHeader>
       </Card>
-    )
+    );
   }
 
-  if (!stats) return null
-
-  const { overview, performance } = stats
+  if (!stats || !overview || !performance) return null;
 
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Main Stats Grid */}
       <div className="grid gap-3 sm:gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Total Decks */}
-        <Card>
+        <Card className="gradient-card shadow-card hover:-translate-y-0.5 hover:shadow-card-hover transition-[transform,box-shadow] duration-200 animate-enter-up">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Total Decks</CardTitle>
-            <BookOpen className="h-3 w-3 sm:h-4 sm:w-4 text-muted-foreground" />
+            <BookOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">{overview.total_decks}</div>
-            <p className="text-[10px] sm:text-xs text-muted-foreground">
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{animDecks}</div>
+            <p className="text-[10px] sm:text-xs text-muted-foreground tabular-nums">
               {overview.total_cards} total cards
             </p>
           </CardContent>
         </Card>
 
-        {/* Study Progress */}
-        <Card>
+        <Card
+          className="gradient-card shadow-card hover:-translate-y-0.5 hover:shadow-card-hover transition-[transform,box-shadow] duration-200 animate-enter-up"
+          style={{ animationDelay: "50ms" }}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Study Progress</CardTitle>
-            <Target className="h-3 w-3 sm:h-4 sm:w-4 text-muted-foreground" />
+            <Target className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">
-              {overview.study_progress_percentage.toFixed(1)}%
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">
+              {animProgress.toFixed(1)}%
             </div>
             <Progress value={overview.study_progress_percentage} className="mt-2" />
-            <p className="text-[10px] sm:text-xs text-muted-foreground mt-2">
+            <p className="text-[10px] sm:text-xs text-muted-foreground mt-2 tabular-nums">
               {overview.cards_studied} of {overview.total_cards} cards studied
             </p>
           </CardContent>
         </Card>
 
-        {/* Accuracy */}
-        <Card>
+        <Card
+          className="gradient-card shadow-card hover:-translate-y-0.5 hover:shadow-card-hover transition-[transform,box-shadow] duration-200 animate-enter-up"
+          style={{ animationDelay: "100ms" }}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Overall Accuracy</CardTitle>
-            <TrendingUp className="h-3 w-3 sm:h-4 sm:w-4 text-muted-foreground" />
+            <TrendingUp className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">
-              {performance.overall_accuracy.toFixed(1)}%
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">
+              {animAccuracy.toFixed(1)}%
             </div>
-            <Progress 
-              value={performance.overall_accuracy} 
-              className="mt-2"
-            />
-            <p className="text-[10px] sm:text-xs text-muted-foreground mt-2">
+            <Progress value={performance.overall_accuracy} className="mt-2" />
+            <p className="text-[10px] sm:text-xs text-muted-foreground mt-2 tabular-nums">
               {performance.total_correct} of {performance.total_attempts} correct
             </p>
           </CardContent>
         </Card>
 
-        {/* Best Streak */}
-        <Card>
+        <Card
+          className="gradient-card shadow-card hover:-translate-y-0.5 hover:shadow-card-hover transition-[transform,box-shadow] duration-200 animate-enter-up"
+          style={{ animationDelay: "150ms" }}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Best Streak</CardTitle>
-            <Flame className="h-3 w-3 sm:h-4 sm:w-4 text-orange-500" />
+            <Flame className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-orange-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">{performance.best_streak}</div>
-            <p className="text-[10px] sm:text-xs text-muted-foreground">
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{animStreak}</div>
+            <p className="text-[10px] sm:text-xs text-muted-foreground tabular-nums">
               Avg streak: {performance.average_current_streak.toFixed(1)}
             </p>
           </CardContent>
@@ -146,69 +142,65 @@ export function UserStatsOverview() {
 
       {/* Secondary Stats */}
       <div className="grid gap-3 sm:gap-4 grid-cols-2 lg:grid-cols-4">
-        {/* Study Time */}
-        <Card>
+        <Card className="gradient-card shadow-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Study Time</CardTitle>
-            <Clock className="h-3 w-3 sm:h-4 sm:w-4 text-muted-foreground" />
+            <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">
-              {overview.total_study_hours.toFixed(1)}h
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">
+              {animHours.toFixed(1)}h
             </div>
-            <p className="text-[10px] sm:text-xs text-muted-foreground">
+            <p className="text-[10px] sm:text-xs text-muted-foreground tabular-nums">
               {overview.total_sessions} sessions
             </p>
           </CardContent>
         </Card>
 
-        {/* Flagged Cards */}
-        <Card>
+        <Card className="gradient-card shadow-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Flagged Cards</CardTitle>
-            <Flag className="h-3 w-3 sm:h-4 sm:w-4 text-yellow-500" />
+            <Flag className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-yellow-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">{overview.flagged_cards}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{animFlagged}</div>
             <p className="text-[10px] sm:text-xs text-muted-foreground">
               Cards needing review
             </p>
           </CardContent>
         </Card>
 
-        {/* Active Days */}
-        <Card>
+        <Card className="gradient-card shadow-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Active Days</CardTitle>
-            <Calendar className="h-3 w-3 sm:h-4 sm:w-4 text-muted-foreground" />
+            <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl sm:text-2xl font-bold">{overview.days_active_last_30}</div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums">{animDays}</div>
             <p className="text-[10px] sm:text-xs text-muted-foreground">
               Last 30 days
             </p>
           </CardContent>
         </Card>
 
-        {/* Last Activity */}
-        <Card>
+        <Card className="gradient-card shadow-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-xs sm:text-sm font-medium">Last Activity</CardTitle>
-            <BarChart className="h-3 w-3 sm:h-4 sm:w-4 text-muted-foreground" />
+            <BarChart className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
             <div className="text-xs sm:text-sm font-medium">
-              {overview.last_activity 
+              {overview.last_activity
                 ? new Date(overview.last_activity).toLocaleDateString()
-                : 'No activity yet'}
+                : "No activity yet"}
             </div>
             <p className="text-[10px] sm:text-xs text-muted-foreground">
-              {overview.last_activity 
-                ? new Date(overview.last_activity).toLocaleTimeString([], { 
-                    hour: '2-digit', 
-                    minute: '2-digit' 
+              {overview.last_activity
+                ? new Date(overview.last_activity).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
                   })
-                : 'Start studying!'}
+                : "Start studying!"}
             </p>
           </CardContent>
         </Card>
@@ -216,9 +208,8 @@ export function UserStatsOverview() {
 
       {/* Flagged Cards & Recent Sessions */}
       <div className="grid gap-3 sm:gap-4 grid-cols-1 lg:grid-cols-2">
-        {/* Flagged Cards List */}
         {stats.flagged_cards.length > 0 && (
-          <Card>
+          <Card className="gradient-card shadow-card">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                 <Flag className="h-4 w-4 sm:h-5 sm:w-5 text-yellow-500" />
@@ -229,7 +220,7 @@ export function UserStatsOverview() {
             <CardContent>
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {stats.flagged_cards.slice(0, 10).map((card) => (
-                  <div 
+                  <div
                     key={card.card_id}
                     className="flex items-center justify-between p-2 sm:p-3 border rounded-lg hover:bg-muted/50 transition-colors"
                   >
@@ -238,10 +229,10 @@ export function UserStatsOverview() {
                       <p className="text-[10px] sm:text-xs text-muted-foreground truncate">{card.deck_name}</p>
                     </div>
                     <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-                      <Badge variant={card.accuracy < 50 ? 'destructive' : 'secondary'} className="text-[10px] sm:text-xs px-1.5 sm:px-2">
+                      <Badge variant={card.accuracy < 50 ? "destructive" : "secondary"} className="text-[10px] sm:text-xs px-1.5 sm:px-2">
                         {card.accuracy.toFixed(0)}%
                       </Badge>
-                      <span className="text-[10px] sm:text-xs text-muted-foreground whitespace-nowrap hidden xs:inline">
+                      <span className="text-[10px] sm:text-xs text-muted-foreground whitespace-nowrap hidden xs:inline tabular-nums">
                         {card.attempts} tries
                       </span>
                     </div>
@@ -252,9 +243,8 @@ export function UserStatsOverview() {
           </Card>
         )}
 
-        {/* Recent Sessions */}
         {stats.recent_sessions.length > 0 && (
-          <Card>
+          <Card className="gradient-card shadow-card">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                 <Clock className="h-4 w-4 sm:h-5 sm:w-5" />
@@ -265,7 +255,7 @@ export function UserStatsOverview() {
             <CardContent>
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {stats.recent_sessions.slice(0, 5).map((session) => (
-                  <div 
+                  <div
                     key={session.session_id}
                     className="flex items-center justify-between p-2 sm:p-3 border rounded-lg hover:bg-muted/50 transition-colors"
                   >
@@ -280,7 +270,7 @@ export function UserStatsOverview() {
                         </span>
                       </div>
                     </div>
-                    <div className="text-right flex-shrink-0">
+                    <div className="text-right flex-shrink-0 tabular-nums">
                       <p className="text-xs sm:text-sm font-medium">
                         {session.cards_correct}/{session.cards_studied}
                       </p>
@@ -296,5 +286,5 @@ export function UserStatsOverview() {
         )}
       </div>
     </div>
-  )
+  );
 }

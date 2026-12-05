@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAuth, type AuthUser } from "../auth.js";
-import { canAccessDeck, getDb, isDeckOwner } from "../db.js";
+import { canAccessDeck, getDb, insertCardsBatch, isDeckOwner } from "../db.js";
 import { deleteFromStorage } from "../storage.js";
 
 export const deckRoutes = new Hono();
@@ -155,26 +155,7 @@ deckRoutes.post("/decks", requireAuth, async (c) => {
   `) as Array<{ id: string }>;
 
   if (cards.length > 0) {
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i];
-      await db`
-        INSERT INTO cards (
-          deck_id, question, answer, explanation, card_type,
-          options, correct_option_index, tags, position
-        )
-        VALUES (
-          ${deck.id}::uuid,
-          ${card.question},
-          ${card.answer},
-          ${card.explanation || null},
-          ${card.card_type},
-          ${card.options ? JSON.stringify(card.options) : null}::jsonb,
-          ${card.correct_option_index ?? null},
-          ${card.tags},
-          ${i}
-        )
-      `;
-    }
+    await insertCardsBatch(db, deck.id, null, cards);
   }
 
   const [updatedDeck] = await db`SELECT * FROM decks WHERE id = ${deck.id}::uuid`;
@@ -230,29 +211,11 @@ deckRoutes.post("/decks/import", requireAuth, async (c) => {
     RETURNING *
   `) as Array<{ id: string }>;
 
-  for (let i = 0; i < cards.slice(0, 500).length; i++) {
-    const card = cards[i];
-    await db`
-      INSERT INTO cards (
-        deck_id, question, answer, explanation, card_type,
-        options, correct_option_index, tags, position
-      )
-      VALUES (
-        ${deck.id}::uuid,
-        ${card.question},
-        ${card.answer},
-        ${card.explanation || null},
-        ${card.card_type},
-        ${card.options ? JSON.stringify(card.options) : null}::jsonb,
-        ${card.correct_option_index ?? null},
-        ${card.tags},
-        ${i}
-      )
-    `;
-  }
+  const toImport = cards.slice(0, 500);
+  await insertCardsBatch(db, deck.id, null, toImport);
 
   const [finalDeck] = await db`SELECT * FROM decks WHERE id = ${deck.id}::uuid`;
-  return c.json({ deck: finalDeck, cardsImported: Math.min(cards.length, 500) }, 201);
+  return c.json({ deck: finalDeck, cardsImported: toImport.length }, 201);
 });
 
 deckRoutes.get("/decks/:deckId", requireAuth, async (c) => {
@@ -261,14 +224,33 @@ deckRoutes.get("/decks/:deckId", requireAuth, async (c) => {
   if (!deckIdCheck.success) return c.json({ error: "Invalid deck ID" }, 400);
   const deckId = deckIdCheck.data;
 
-  const access = await canAccessDeck(user.id, deckId);
-  if (!access.allowed) {
+  const db = getDb();
+  const rows = (await db`
+    SELECT d.*,
+      EXISTS (
+        SELECT 1
+        FROM shared_deck_access sda
+        JOIN deck_shares ds ON ds.id = sda.share_id
+        WHERE sda.deck_id = d.id
+          AND sda.user_id = ${user.id}
+          AND ds.is_public = TRUE
+          AND (ds.expires_at IS NULL OR ds.expires_at > NOW())
+      ) AS is_shared
+    FROM decks d
+    WHERE d.id = ${deckId}::uuid
+    LIMIT 1
+  `) as Array<any>;
+
+  if (rows.length === 0) {
+    return c.json({ error: "Deck not found" }, 404);
+  }
+  const { is_shared, ...deck } = rows[0];
+  const isOwner = deck.user_id === user.id;
+  if (!isOwner && !is_shared) {
     return c.json({ error: "Deck not found" }, 404);
   }
 
-  const db = getDb();
-  const [deck] = await db`SELECT * FROM decks WHERE id = ${deckId}::uuid LIMIT 1`;
-  return c.json({ deck, isOwner: access.isOwner });
+  return c.json({ deck, isOwner });
 });
 
 deckRoutes.patch("/decks/:deckId", requireAuth, async (c) => {
@@ -342,8 +324,11 @@ deckRoutes.post("/decks/:deckId/duplicate", requireAuth, async (c) => {
   }
 
   const db = getDb();
-  const [sourceDeck] = (await db`SELECT * FROM decks WHERE id = ${deckId}::uuid LIMIT 1`) as Array<any>;
-  const sourceCards = (await db`SELECT * FROM cards WHERE deck_id = ${deckId}::uuid ORDER BY position ASC`) as Array<any>;
+  const [deckRows, sourceCards] = await Promise.all([
+    db`SELECT * FROM decks WHERE id = ${deckId}::uuid LIMIT 1`,
+    db`SELECT * FROM cards WHERE deck_id = ${deckId}::uuid ORDER BY position ASC`,
+  ]);
+  const sourceDeck = deckRows[0] as any;
 
   const [newDeck] = (await db`
     INSERT INTO decks (user_id, name, description, tags)
@@ -351,26 +336,8 @@ deckRoutes.post("/decks/:deckId/duplicate", requireAuth, async (c) => {
     RETURNING *
   `) as Array<any>;
 
-  for (let i = 0; i < sourceCards.length; i++) {
-    const card = sourceCards[i];
-    await db`
-      INSERT INTO cards (
-        deck_id, question, answer, explanation, card_type,
-        options, correct_option_index, difficulty, tags, position
-      )
-      VALUES (
-        ${newDeck.id}::uuid,
-        ${card.question},
-        ${card.answer},
-        ${card.explanation},
-        ${card.card_type},
-        ${card.options ? JSON.stringify(card.options) : null}::jsonb,
-        ${card.correct_option_index},
-        ${card.difficulty},
-        ${card.tags || []},
-        ${i}
-      )
-    `;
+  if (sourceCards.length > 0) {
+    await insertCardsBatch(db, newDeck.id, null, sourceCards as any[]);
   }
 
   const [finalDeck] = await db`SELECT * FROM decks WHERE id = ${newDeck.id}::uuid`;
@@ -390,11 +357,14 @@ deckRoutes.get("/decks/:deckId/export", requireAuth, async (c) => {
   }
 
   const db = getDb();
-  const [deck] = (await db`SELECT id, name, description, tags, created_at FROM decks WHERE id = ${deckId}::uuid`) as Array<any>;
-  const cards = (await db`
-    SELECT question, answer, explanation, card_type, options, correct_option_index, tags
-    FROM cards WHERE deck_id = ${deckId}::uuid ORDER BY position ASC
-  `) as Array<any>;
+  const [deckRows, cards] = (await Promise.all([
+    db`SELECT id, name, description, tags, created_at FROM decks WHERE id = ${deckId}::uuid`,
+    db`
+      SELECT question, answer, explanation, card_type, options, correct_option_index, tags
+      FROM cards WHERE deck_id = ${deckId}::uuid ORDER BY position ASC
+    `,
+  ])) as [Array<any>, Array<any>];
+  const deck = deckRows[0];
 
   if (format === "csv") {
     const esc = (s: string) => `"${String(s || "").replace(/"/g, '""')}"`;

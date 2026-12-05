@@ -205,10 +205,15 @@ cardRoutes.put("/decks/:deckId/cards/reorder", requireAuth, async (c) => {
   }
 
   const db = getDb();
-  for (const item of parsed.data.cardOrders) {
+  if (parsed.data.cardOrders.length > 0) {
     await db`
-      UPDATE cards SET position = ${item.position}, updated_at = NOW()
-      WHERE id = ${item.cardId}::uuid AND deck_id = ${deckId}::uuid
+      UPDATE cards AS c
+      SET position = r.position, updated_at = NOW()
+      FROM jsonb_to_recordset(${JSON.stringify(parsed.data.cardOrders)}::jsonb) AS r(
+        "cardId" UUID,
+        position INTEGER
+      )
+      WHERE c.id = r."cardId" AND c.deck_id = ${deckId}::uuid
     `;
   }
 

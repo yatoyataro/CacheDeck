@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { BottomNavigation } from "@/components/mobile/BottomNavigation";
@@ -10,7 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DeckCardSkeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -23,15 +25,19 @@ import {
 import { ShareButton } from "@/components/ShareButton";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
+import { queryKeys, readSessionCache, writeSessionCache } from "@/lib/queryCache";
 import {
   deleteDeck,
   duplicateDeck,
   exportDeck,
+  getDeck,
+  getDeckCards,
   getUserDecks,
   importDeck,
   type DeckWithCardCount,
 } from "@/services/deckService";
 import { getSharedDecks, type SharedDeck } from "@/services/sharingService";
+import { getDeckStats } from "@/services/statsService";
 import {
   Upload,
   BookOpen,
@@ -43,16 +49,15 @@ import {
   FileUp,
   UserCircle,
   Loader2,
+  ArrowRight,
 } from "lucide-react";
 
 const Decks = () => {
   const navigate = useNavigate();
-  const { isAuthenticated, loading: authLoading } = useAuth();
+  const queryClient = useQueryClient();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const { toast } = useToast();
 
-  const [decks, setDecks] = useState<DeckWithCardCount[]>([]);
-  const [sharedDecks, setSharedDecks] = useState<SharedDeck[]>([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("my-decks");
 
@@ -63,32 +68,66 @@ const Decks = () => {
   const [importContent, setImportContent] = useState("");
   const [importing, setImporting] = useState(false);
 
+  const uid = user?.id;
+  const decksCacheKey = `decks:${uid || "anon"}`;
+  const sharedCacheKey = `shared_decks:${uid || "anon"}`;
+
   useEffect(() => {
-    if (!authLoading && isAuthenticated) {
-      loadData();
-    } else if (!authLoading && !isAuthenticated) {
+    if (!authLoading && !isAuthenticated) {
       navigate("/");
     }
-  }, [isAuthenticated, authLoading]);
+  }, [isAuthenticated, authLoading, navigate]);
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [mine, shared] = await Promise.all([
-        getUserDecks(),
-        getSharedDecks().catch(() => []),
-      ]);
-      setDecks(mine);
-      setSharedDecks(shared);
-    } catch (err) {
+  const decksQuery = useQuery<DeckWithCardCount[]>({
+    queryKey: queryKeys.decks(uid),
+    queryFn: async () => {
+      const fresh = await getUserDecks();
+      writeSessionCache(decksCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(!authLoading && isAuthenticated && uid),
+    initialData: () => readSessionCache<DeckWithCardCount[]>(decksCacheKey),
+  });
+
+  const sharedQuery = useQuery<SharedDeck[]>({
+    queryKey: queryKeys.sharedDecks(uid),
+    queryFn: async () => {
+      const fresh = await getSharedDecks().catch(() => []);
+      writeSessionCache(sharedCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(!authLoading && isAuthenticated && uid),
+    initialData: () => readSessionCache<SharedDeck[]>(sharedCacheKey),
+  });
+
+  useEffect(() => {
+    if (decksQuery.error) {
       toast({
         title: "Error loading decks",
-        description: err instanceof Error ? err.message : "Failed to load decks",
+        description:
+          decksQuery.error instanceof Error ? decksQuery.error.message : "Failed to load decks",
         variant: "destructive",
       });
-    } finally {
-      setLoading(false);
     }
+  }, [decksQuery.error, toast]);
+
+  const decks = decksQuery.data ?? [];
+  const sharedDecks = sharedQuery.data ?? [];
+  const loading = authLoading || (decksQuery.isLoading && !decksQuery.data);
+
+  const prefetchDeck = (deckId: string) => {
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.deck(deckId),
+      queryFn: () => getDeck(deckId),
+    });
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.deckCards(deckId),
+      queryFn: () => getDeckCards(deckId),
+    });
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.deckStats(deckId),
+      queryFn: () => getDeckStats(deckId),
+    });
   };
 
   const filteredDecks = useMemo(() => {
@@ -101,11 +140,16 @@ const Decks = () => {
     );
   }, [decks, search]);
 
+  const invalidateDeckLists = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.decks(uid) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.userStats(uid) });
+  };
+
   const handleDuplicate = async (deckId: string) => {
     try {
       await duplicateDeck(deckId);
       toast({ title: "Deck duplicated" });
-      loadData();
+      invalidateDeckLists();
     } catch (err) {
       toast({
         title: "Duplicate failed",
@@ -137,7 +181,10 @@ const Decks = () => {
     if (!confirm(`Delete "${deckName}" permanently? This cannot be undone.`)) return;
     try {
       await deleteDeck(deckId);
-      setDecks((prev) => prev.filter((d) => d.id !== deckId));
+      const next = decks.filter((d) => d.id !== deckId);
+      queryClient.setQueryData(queryKeys.decks(uid), next);
+      writeSessionCache(decksCacheKey, next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.userStats(uid) });
       toast({ title: "Deck deleted" });
     } catch (err) {
       toast({
@@ -165,7 +212,7 @@ const Decks = () => {
       setImportOpen(false);
       setImportName("");
       setImportContent("");
-      loadData();
+      invalidateDeckLists();
     } catch (err) {
       toast({
         title: "Import failed",
@@ -178,11 +225,11 @@ const Decks = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
       <main className="container mx-auto px-4 md:px-6 py-6 md:py-8 flex-1 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-enter-up">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold">My Decks</h1>
             <p className="text-sm text-muted-foreground">
@@ -287,14 +334,14 @@ const Decks = () => {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[...Array(3)].map((_, i) => (
-              <Card key={i} className="p-6 h-48 animate-pulse bg-muted/40" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <DeckCardSkeleton key={i} />
             ))}
           </div>
         ) : activeTab === "my-decks" ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredDecks.map((deck) => {
+            {filteredDecks.map((deck, i) => {
               const pct =
                 deck.card_count > 0
                   ? Math.round(((deck.mastered_count || 0) / deck.card_count) * 100)
@@ -302,14 +349,17 @@ const Decks = () => {
               return (
                 <Card
                   key={deck.id}
+                  onMouseEnter={() => prefetchDeck(deck.id)}
+                  onFocus={() => prefetchDeck(deck.id)}
                   onClick={() => navigate(`/study/${deck.id}`)}
-                  className="p-5 gradient-card shadow-card hover:shadow-card-hover transition-smooth cursor-pointer flex flex-col justify-between gap-4"
+                  style={{ animationDelay: `${Math.min(i, 8) * 45}ms` }}
+                  className="group p-5 gradient-card shadow-card hover:shadow-card-hover hover:border-primary/40 transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-1 cursor-pointer flex flex-col justify-between gap-4 animate-enter-up"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <h2 className="font-bold text-lg line-clamp-1">{deck.name}</h2>
                       {(deck.due_count || 0) > 0 && (
-                        <Badge variant="secondary" className="text-[11px] font-mono">
+                        <Badge variant="secondary" className="text-[11px] font-mono tabular-nums">
                           {deck.due_count} due
                         </Badge>
                       )}
@@ -318,7 +368,7 @@ const Decks = () => {
                       {deck.description || "No description"}
                     </p>
                     <div className="space-y-1">
-                      <div className="flex justify-between text-xs text-muted-foreground">
+                      <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
                         <span>{deck.card_count} cards</span>
                         <span>{pct}% mastered</span>
                       </div>
@@ -367,7 +417,8 @@ const Decks = () => {
                       className="text-primary font-semibold"
                       onClick={() => navigate(`/study/${deck.id}`)}
                     >
-                      Study →
+                      Study
+                      <ArrowRight className="w-3.5 h-3.5 ml-1 transition-transform duration-200 group-hover:translate-x-1" />
                     </Button>
                   </div>
                 </Card>
@@ -376,11 +427,14 @@ const Decks = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {sharedDecks.map((deck) => (
+            {sharedDecks.map((deck, i) => (
               <Card
                 key={deck.deck_id}
+                onMouseEnter={() => prefetchDeck(deck.deck_id)}
+                onFocus={() => prefetchDeck(deck.deck_id)}
                 onClick={() => navigate(`/study/${deck.deck_id}`)}
-                className="p-5 gradient-card shadow-card hover:shadow-card-hover transition-smooth cursor-pointer flex flex-col justify-between gap-4"
+                style={{ animationDelay: `${Math.min(i, 8) * 45}ms` }}
+                className="group p-5 gradient-card shadow-card hover:shadow-card-hover hover:border-primary/40 transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-1 cursor-pointer flex flex-col justify-between gap-4 animate-enter-up"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -396,8 +450,11 @@ const Decks = () => {
                   </p>
                 </div>
                 <div className="pt-3 border-t border-border flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">{deck.card_count} cards</span>
-                  <span className="text-primary font-semibold">Study →</span>
+                  <span className="text-muted-foreground tabular-nums">{deck.card_count} cards</span>
+                  <span className="text-primary font-semibold inline-flex items-center gap-1">
+                    Study
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                  </span>
                 </div>
               </Card>
             ))}

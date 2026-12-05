@@ -66,25 +66,24 @@ profileRoutes.put("/profile", requireAuth, async (c) => {
   const db = getDb();
   const { display_name, avatar_url, study_preferences } = parsed.data;
 
-  // Ensure profile exists first
-  await db`
-    INSERT INTO user_profiles (id, email, display_name)
-    VALUES (${user.id}, ${user.email}, ${user.name})
-    ON CONFLICT (id) DO NOTHING
-  `;
-
   const rows = await db`
-    UPDATE user_profiles
-    SET
-      display_name = CASE WHEN ${display_name !== undefined} THEN ${display_name ?? null} ELSE display_name END,
-      avatar_url = CASE WHEN ${avatar_url !== undefined} THEN ${avatar_url || null} ELSE avatar_url END,
+    INSERT INTO user_profiles (id, email, display_name, avatar_url, study_preferences)
+    VALUES (
+      ${user.id},
+      ${user.email},
+      ${display_name !== undefined ? display_name ?? null : user.name},
+      ${avatar_url !== undefined ? avatar_url || null : null},
+      ${JSON.stringify(study_preferences ?? {})}::jsonb
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      display_name = CASE WHEN ${display_name !== undefined} THEN ${display_name ?? null} ELSE user_profiles.display_name END,
+      avatar_url = CASE WHEN ${avatar_url !== undefined} THEN ${avatar_url || null} ELSE user_profiles.avatar_url END,
       study_preferences = CASE
         WHEN ${study_preferences !== undefined}
-        THEN COALESCE(study_preferences, '{}'::jsonb) || ${JSON.stringify(study_preferences ?? {})}::jsonb
-        ELSE study_preferences
+        THEN COALESCE(user_profiles.study_preferences, '{}'::jsonb) || ${JSON.stringify(study_preferences ?? {})}::jsonb
+        ELSE user_profiles.study_preferences
       END,
       updated_at = NOW()
-    WHERE id = ${user.id}
     RETURNING id, email, display_name, avatar_url, study_preferences, created_at, updated_at
   `;
 

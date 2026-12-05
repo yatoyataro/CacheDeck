@@ -193,9 +193,148 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
 
+  .skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .bg-dot-grid {
+    background-image: radial-gradient(hsl(var(--foreground) / 0.08) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse 85% 70% at 50% 20%, #000 30%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 85% 70% at 50% 20%, #000 30%, transparent 100%);
+  }
+
+  .dark .bg-dot-grid {
+    background-image: radial-gradient(hsl(var(--foreground) / 0.065) 1px, transparent 1px);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .skeleton-shimmer::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      transform: translateX(-100%);
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        hsl(var(--foreground) / 0.06) 50%,
+        transparent 100%
+      );
+      animation: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    .dark .skeleton-shimmer::after {
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        hsl(var(--foreground) / 0.08) 50%,
+        transparent 100%
+      );
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .flip-card-inner {
       transition: none;
     }
+  }
+}
+
+@keyframes shimmer-sweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mc-ripple {
+  from {
+    opacity: 0.35;
+    transform: translate(-50%, -50%) scale(0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.6);
+  }
+}
+
+@keyframes mc-correct-pop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.022);
+  }
+  68% {
+    transform: scale(0.994);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes mc-wrong-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(5px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes icon-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-enter-up,
+  .animate-card-enter,
+  .animate-mc-ripple,
+  .animate-mc-correct,
+  .animate-mc-wrong,
+  .animate-icon-pop {
+    animation: none !important;
   }
 }

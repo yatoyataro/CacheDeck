@@ -5,6 +5,7 @@ import { Lightning } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthDialog } from "@/components/AuthDialog";
+import { COOKIE_CONSENT_STORAGE_KEY } from "@/components/CookieConsent";
 import { UserAvatar } from "@/components/UserAvatar";
 
 export const Header = () => {
@@ -27,7 +28,7 @@ export const Header = () => {
     setIsDark(next);
     document.documentElement.classList.toggle("dark", next);
     try {
-      const consentRaw = localStorage.getItem("lcd_cookie_consent_v1");
+      const consentRaw = localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY);
       const allowed = !consentRaw || Boolean(JSON.parse(consentRaw)?.preferences);
       if (allowed) {
         localStorage.setItem("darkMode", String(next));
@@ -53,11 +54,11 @@ export const Header = () => {
           className="flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg pr-2"
         >
           <div className="w-9 h-9 rounded-xl gradient-primary flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
-            <Lightning weight="duotone" className="w-5 h-5 text-white" />
+            <Lightning weight="duotone" className="w-5 h-5 text-primary-foreground" />
           </div>
           <div className="text-left">
             <span className="font-display font-bold text-lg tracking-tight block leading-none">
-              Larah<span className="text-primary">Cache</span>Deck
+              <span className="text-primary">Cache</span>Deck
             </span>
             <span className="text-[10px] font-mono text-muted-foreground tracking-wider uppercase hidden sm:block">
               Smart Study Studio

@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="lcdGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+    <linearGradient id="cacheDeckGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0D9488"/>
       <stop offset="100%" stop-color="#F59E0B"/>
     </linearGradient>
   </defs>
   <rect x="14" y="8" width="40" height="44" rx="10" fill="#0D9488" fill-opacity="0.2" transform="rotate(6 34 30)"/>
-  <rect x="10" y="12" width="40" height="44" rx="10" fill="url(#lcdGrad)"/>
+  <rect x="10" y="12" width="40" height="44" rx="10" fill="url(#cacheDeckGrad)"/>
   <path d="M33 21L23 35H30L27 45L39 30H32L33 21Z" fill="#FFFFFF"/>
 </svg>

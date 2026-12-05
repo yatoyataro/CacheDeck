@@ -15,12 +15,56 @@ export const authClient = createAuthClient(neonAuthUrl || "", {
   }),
 });
 
-export async function getAuthToken(): Promise<string | null> {
+let cachedToken: string | null = null;
+let tokenExpiresAt = 0;
+let inFlightToken: Promise<string | null> | null = null;
+
+function parseJwtExpiryMs(token: string): number | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
   try {
-    const res = await authClient.getSession({ query: {} });
-    const token = (res as any)?.data?.session?.token;
-    return typeof token === "string" && token.length > 0 ? token : null;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (typeof payload?.exp === "number") {
+      return payload.exp * 1000 - 30_000;
+    }
   } catch {
     return null;
   }
+  return null;
+}
+
+export function clearAuthTokenCache(): void {
+  cachedToken = null;
+  tokenExpiresAt = 0;
+}
+
+export async function getAuthToken(): Promise<string | null> {
+  const now = Date.now();
+  if (cachedToken && tokenExpiresAt > now) {
+    return cachedToken;
+  }
+
+  if (inFlightToken) {
+    return inFlightToken;
+  }
+
+  inFlightToken = (async () => {
+    try {
+      const res = await authClient.getSession({ query: {} });
+      const token = (res as any)?.data?.session?.token;
+      if (typeof token === "string" && token.length > 0) {
+        cachedToken = token;
+        tokenExpiresAt = parseJwtExpiryMs(token) ?? Date.now() + 55_000;
+        return token;
+      }
+      clearAuthTokenCache();
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inFlightToken = null;
+    }
+  })();
+
+  return inFlightToken;
 }

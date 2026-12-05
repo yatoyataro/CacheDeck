@@ -2,15 +2,10 @@ import { useEffect, useState } from "react";
 import { authService, type AuthState } from "@/services/authService";
 
 export function useAuth() {
-  const [authState, setAuthState] = useState<AuthState>({
-    user: null,
-    session: null,
-    loading: true,
-  });
+  const [authState, setAuthState] = useState<AuthState>(() => authService.getSnapshot());
 
   useEffect(() => {
     const unsubscribe = authService.subscribe(setAuthState);
-    authService.refreshSession();
     return () => {
       unsubscribe();
     };

@@ -1,4 +1,4 @@
-import { getAuthToken } from "./auth";
+import { clearAuthTokenCache, getAuthToken } from "./auth";
 
 export class ApiError extends Error {
   status: number;
@@ -37,7 +37,8 @@ function fallbackMessageForStatus(status: number, statusText: string): string {
 
 export async function apiFetch<T = unknown>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  _retried = false
 ): Promise<T> {
   const token = await getAuthToken();
   const headers = new Headers(options.headers);
@@ -64,13 +65,20 @@ export async function apiFetch<T = unknown>(
       0,
       { code: "NETWORK_ERROR", retryable: true }
     );
-    console.error("[LarahCacheDeck API]", {
+    console.error("[CacheDeck API]", {
       path,
       status: 0,
       code: netErr.code,
       message: err instanceof Error ? err.message : netErr.message,
     });
     throw netErr;
+  }
+
+  if (response.status === 401 && !_retried && token) {
+    clearAuthTokenCache();
+    const freshHeaders = new Headers(options.headers);
+    freshHeaders.delete("Authorization");
+    return apiFetch<T>(path, { ...options, headers: freshHeaders }, true);
   }
 
   const text = await response.text();
@@ -99,7 +107,7 @@ export async function apiFetch<T = unknown>(
       parsed?.message ||
       fallbackMessageForStatus(response.status, response.statusText);
 
-    console.error("[LarahCacheDeck API]", {
+    console.error("[CacheDeck API]", {
       path,
       status: response.status,
       code,

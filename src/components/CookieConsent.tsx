@@ -13,8 +13,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const STORAGE_KEY = "lcd_cookie_consent_v1";
-const OPEN_EVENT = "larahcachedeck:open-cookie-settings";
+export const COOKIE_CONSENT_STORAGE_KEY = "cachedeck_cookie_consent_v1";
+const LEGACY_CONSENT_KEY = "lcd_cookie_consent_v1";
+const OPEN_EVENT = "cachedeck:open-cookie-settings";
 
 interface ConsentState {
   essential: true;
@@ -33,7 +34,15 @@ export const CookieConsent = () => {
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      let raw = localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY);
+      if (!raw) {
+        const legacy = localStorage.getItem(LEGACY_CONSENT_KEY);
+        if (legacy) {
+          localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, legacy);
+          localStorage.removeItem(LEGACY_CONSENT_KEY);
+          raw = legacy;
+        }
+      }
       if (!raw) {
         setShowBanner(true);
       } else {
@@ -55,7 +64,7 @@ export const CookieConsent = () => {
       preferences,
       savedAt: new Date().toISOString(),
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, JSON.stringify(state));
     if (!preferences) {
       localStorage.removeItem("darkMode");
     }
@@ -79,7 +88,7 @@ export const CookieConsent = () => {
             <div className="flex-1 space-y-2">
               <p className="text-sm font-semibold">Cookies &amp; Privacy</p>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                LarahCacheDeck uses essential session cookies for Neon Auth and optional local storage for your dark-mode preference. No third-party ad trackers.{" "}
+                CacheDeck uses essential session cookies for Neon Auth, temporary tab-scoped session caching for faster navigation, and optional local storage for your dark-mode preference. No third-party ad trackers.{" "}
                 <Link to="/cookies" className="text-primary underline">
                   Learn more
                 </Link>
@@ -124,16 +133,16 @@ export const CookieConsent = () => {
               Cookie &amp; Storage Preferences
             </DialogTitle>
             <DialogDescription>
-              Manage how LarahCacheDeck stores data in your browser.
+              Manage how CacheDeck stores data in your browser.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-muted/50 border border-border">
               <div>
-                <Label className="text-sm font-medium">Essential Auth &amp; Security</Label>
+                <Label className="text-sm font-medium">Essential Auth &amp; Performance Cache</Label>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Required for Neon Auth sign-in sessions and CSRF protection.
+                  Required for Neon Auth sign-in sessions, CSRF protection, and temporary tab-scoped query caching (cleared on sign-out or tab close).
                 </p>
               </div>
               <Switch checked disabled aria-label="Essential cookies always active" />

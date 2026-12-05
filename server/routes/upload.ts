@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAuth, type AuthUser } from "../auth.js";
-import { getDb, type DbSql } from "../db.js";
+import { getDb, insertCardsBatch } from "../db.js";
 import { AppError, logError, logInfo } from "../logger.js";
 import {
   buildStorageKey,
@@ -12,7 +12,7 @@ import {
   type SupportedUploadKind,
 } from "../storage.js";
 import { extractTextFromBuffer } from "../ai/extractText.js";
-import { generateCardsWithNim, type GeneratedCard } from "../ai/nim.js";
+import { generateCardsWithNim } from "../ai/nim.js";
 
 export const uploadRoutes = new Hono();
 
@@ -50,55 +50,6 @@ function inferKindFromRecord(fileName: string, mimeType: string): SupportedUploa
   if (lower.endsWith(".docx") || mimeType.includes("wordprocessingml")) return "docx";
   if (lower.endsWith(".md") || mimeType.includes("markdown")) return "md";
   return "txt";
-}
-
-async function insertCardsBatch(
-  db: DbSql,
-  deckId: string,
-  uploadId: string | null,
-  cards: GeneratedCard[]
-) {
-  if (cards.length === 0) return [];
-  const rows = cards.map((card, i) => ({
-    question: card.question,
-    answer: card.answer,
-    explanation: card.explanation || "",
-    card_type: card.card_type,
-    options: card.options ?? null,
-    correct_option_index: card.correct_option_index ?? null,
-    tags: card.tags ?? [],
-    position: i,
-  }));
-
-  return await db`
-    INSERT INTO cards (
-      deck_id, upload_id, question, answer, explanation, card_type,
-      options, correct_option_index, tags, position, difficulty
-    )
-    SELECT
-      ${deckId}::uuid,
-      ${uploadId}::uuid,
-      r.question,
-      r.answer,
-      NULLIF(r.explanation, ''),
-      r.card_type,
-      r.options,
-      r.correct_option_index,
-      COALESCE(ARRAY(SELECT jsonb_array_elements_text(COALESCE(r.tags, '[]'::jsonb))), '{}'::text[]),
-      r.position,
-      3
-    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(
-      question TEXT,
-      answer TEXT,
-      explanation TEXT,
-      card_type VARCHAR(50),
-      options JSONB,
-      correct_option_index INTEGER,
-      tags JSONB,
-      position INTEGER
-    )
-    RETURNING *
-  `;
 }
 
 uploadRoutes.post("/upload/file", requireAuth, async (c) => {

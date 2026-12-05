@@ -71,6 +71,12 @@ export default {
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "enter-up": "enter-up 0.36s cubic-bezier(0.22, 1, 0.36, 1) both",
+        "card-enter": "card-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both",
+        "mc-ripple": "mc-ripple 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards",
+        "mc-correct": "mc-correct-pop 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) both",
+        "mc-wrong": "mc-wrong-shake 0.36s ease-out both",
+        "icon-pop": "icon-pop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) both",
       },
     },
   },

@@ -111,6 +111,7 @@ shareRoutes.get("/shares/public/:token", async (c) => {
   }
 
   const r = rows[0];
+  c.header("Cache-Control", "public, max-age=30, s-maxage=60, stale-while-revalidate=300");
   return c.json({
     share: {
       id: r.id,

@@ -1,4 +1,5 @@
-import { authClient } from "@/lib/auth";
+import { authClient, clearAuthTokenCache } from "@/lib/auth";
+import { clearClientCaches } from "@/lib/queryCache";
 
 export interface AuthUser {
   id: string;
@@ -24,6 +25,7 @@ export interface AuthState {
 class AuthService {
   private static instance: AuthService;
   private listeners = new Set<(state: AuthState) => void>();
+  private inFlightRefresh: Promise<AuthState> | null = null;
   private currentState: AuthState = {
     user: null,
     session: null,
@@ -41,6 +43,10 @@ class AuthService {
     return AuthService.instance;
   }
 
+  getSnapshot(): AuthState {
+    return this.currentState;
+  }
+
   subscribe(listener: (state: AuthState) => void): () => void {
     this.listeners.add(listener);
     listener(this.currentState);
@@ -50,23 +56,42 @@ class AuthService {
   }
 
   private notify(next: AuthState) {
+    const prev = this.currentState;
+    if (
+      prev.loading === next.loading &&
+      (prev.user?.id ?? null) === (next.user?.id ?? null) &&
+      (prev.user?.name ?? null) === (next.user?.name ?? null) &&
+      (prev.session?.token ?? null) === (next.session?.token ?? null)
+    ) {
+      return;
+    }
     this.currentState = next;
     this.listeners.forEach((fn) => fn(next));
   }
 
   async refreshSession(): Promise<AuthState> {
-    try {
-      const res = (await authClient.getSession({ query: {} })) as any;
-      const user = res?.data?.user ?? null;
-      const session = res?.data?.session ?? null;
-      const state: AuthState = { user, session, loading: false };
-      this.notify(state);
-      return state;
-    } catch {
-      const state: AuthState = { user: null, session: null, loading: false };
-      this.notify(state);
-      return state;
+    if (this.inFlightRefresh) {
+      return this.inFlightRefresh;
     }
+
+    this.inFlightRefresh = (async () => {
+      try {
+        const res = (await authClient.getSession({ query: {} })) as any;
+        const user = res?.data?.user ?? null;
+        const session = res?.data?.session ?? null;
+        const state: AuthState = { user, session, loading: false };
+        this.notify(state);
+        return this.currentState;
+      } catch {
+        const state: AuthState = { user: null, session: null, loading: false };
+        this.notify(state);
+        return this.currentState;
+      } finally {
+        this.inFlightRefresh = null;
+      }
+    })();
+
+    return this.inFlightRefresh;
   }
 
   async getSession(): Promise<AuthSession | null> {
@@ -160,6 +185,8 @@ class AuthService {
   async signOut(): Promise<{ error: Error | null }> {
     try {
       await authClient.signOut({});
+      clearAuthTokenCache();
+      clearClientCaches();
       this.notify({ user: null, session: null, loading: false });
       return { error: null };
     } catch (err) {

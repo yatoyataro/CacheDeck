@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { BottomNavigation } from "@/components/mobile/BottomNavigation";
@@ -9,14 +10,17 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DeckCardSkeleton, RouteFallback } from "@/components/ui/skeleton";
 import { UserStatsOverview } from "@/components/stats/UserStatsOverview";
 import { ShareButton } from "@/components/ShareButton";
 import { AuthDialog } from "@/components/AuthDialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { getUserDecks, type DeckWithCardCount } from "@/services/deckService";
+import { queryKeys, readSessionCache, writeSessionCache } from "@/lib/queryCache";
+import { getDeck, getDeckCards, getUserDecks, type DeckWithCardCount } from "@/services/deckService";
 import { getSharedDecks, type SharedDeck } from "@/services/sharingService";
-import { getProfile } from "@/services/profileService";
+import { getProfile, type UserProfile } from "@/services/profileService";
+import { getDeckStats } from "@/services/statsService";
 import {
   Brain,
   Lightning,
@@ -46,28 +50,25 @@ const SAMPLE_CARDS = [
   },
   {
     tag: "NVIDIA NIM AI",
-    question: "How does LarahCacheDeck keep multiple-choice distractors challenging?",
+    question: "How does CacheDeck keep multiple-choice distractors challenging?",
     answer: "It enforces length parity, plausible misconceptions, and server-side option shuffling.",
     explanation: "No 'all of the above' giveaways or longest-answer bias.",
   },
   {
     tag: "Active Recall",
     question: "What happens when a card drops below 50% accuracy after 3+ attempts?",
-    answer: "LarahCacheDeck automatically flags it so you can drill weak spots in Flagged-Only mode.",
+    answer: "CacheDeck automatically flags it so you can drill weak spots in Flagged-Only mode.",
     explanation: "Manual flagging is also available anytime with a single click.",
   },
 ];
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const { toast } = useToast();
 
-  const [decks, setDecks] = useState<DeckWithCardCount[]>([]);
-  const [sharedDecks, setSharedDecks] = useState<SharedDeck[]>([]);
-  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("my-decks");
-  const [displayName, setDisplayName] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
 
@@ -75,42 +76,86 @@ const Dashboard = () => {
   const [sampleIndex, setSampleIndex] = useState(0);
   const [sampleFlipped, setSampleFlipped] = useState(false);
 
+  const uid = user?.id;
+  const decksCacheKey = `decks:${uid || "anon"}`;
+  const sharedCacheKey = `shared_decks:${uid || "anon"}`;
+  const profileCacheKey = `profile:${uid || "anon"}`;
+
+  const decksQuery = useQuery<DeckWithCardCount[]>({
+    queryKey: queryKeys.decks(uid),
+    queryFn: async () => {
+      const fresh = await getUserDecks();
+      writeSessionCache(decksCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(!authLoading && isAuthenticated && uid),
+    initialData: () => readSessionCache<DeckWithCardCount[]>(decksCacheKey),
+  });
+
+  const sharedQuery = useQuery<SharedDeck[]>({
+    queryKey: queryKeys.sharedDecks(uid),
+    queryFn: async () => {
+      const fresh = await getSharedDecks().catch(() => []);
+      writeSessionCache(sharedCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(!authLoading && isAuthenticated && uid),
+    initialData: () => readSessionCache<SharedDeck[]>(sharedCacheKey),
+  });
+
+  const profileQuery = useQuery<UserProfile>({
+    queryKey: queryKeys.profile(uid),
+    queryFn: async () => {
+      const fresh = await getProfile();
+      writeSessionCache(profileCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(!authLoading && isAuthenticated && uid),
+    staleTime: 5 * 60_000,
+    initialData: () => readSessionCache<UserProfile>(profileCacheKey),
+  });
+
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
-      loadAll();
       const pendingToken = localStorage.getItem("pending_share_token");
       if (pendingToken) {
         localStorage.removeItem("pending_share_token");
         navigate(`/shared/${pendingToken}`);
       }
-    } else if (!authLoading && !isAuthenticated) {
-      setLoading(false);
-      setDecks([]);
-      setSharedDecks([]);
     }
-  }, [isAuthenticated, authLoading]);
+  }, [isAuthenticated, authLoading, navigate]);
 
-  const loadAll = async () => {
-    try {
-      setLoading(true);
-      const [userDecks, shared, profile] = await Promise.all([
-        getUserDecks(),
-        getSharedDecks().catch(() => []),
-        getProfile().catch(() => null),
-      ]);
-      setDecks(userDecks);
-      setSharedDecks(shared);
-      if (profile?.display_name) setDisplayName(profile.display_name);
-    } catch (err) {
-      console.error("Error loading dashboard:", err);
+  useEffect(() => {
+    if (decksQuery.error) {
       toast({
         title: "Could not load decks",
-        description: err instanceof Error ? err.message : "Please try refreshing.",
+        description:
+          decksQuery.error instanceof Error
+            ? decksQuery.error.message
+            : "Please try refreshing.",
         variant: "destructive",
       });
-    } finally {
-      setLoading(false);
     }
+  }, [decksQuery.error, toast]);
+
+  const decks = decksQuery.data ?? [];
+  const sharedDecks = sharedQuery.data ?? [];
+  const displayName = profileQuery.data?.display_name ?? null;
+  const loading = decksQuery.isLoading && !decksQuery.data;
+
+  const prefetchDeck = (deckId: string) => {
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.deck(deckId),
+      queryFn: () => getDeck(deckId),
+    });
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.deckCards(deckId),
+      queryFn: () => getDeckCards(deckId),
+    });
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.deckStats(deckId),
+      queryFn: () => getDeckStats(deckId),
+    });
   };
 
   const filteredDecks = useMemo(() => {
@@ -130,16 +175,20 @@ const Dashboard = () => {
 
   const sample = SAMPLE_CARDS[sampleIndex];
 
-  if (!authLoading && !isAuthenticated) {
+  if (authLoading) {
+    return <RouteFallback />;
+  }
+
+  if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-background flex flex-col">
+      <div className="min-h-screen flex flex-col">
         <Header />
 
         <main className="flex-1">
           {/* Hero Section */}
           <section className="container mx-auto px-4 md:px-6 py-12 md:py-20">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-              <div className="lg:col-span-6 space-y-6">
+              <div className="lg:col-span-6 space-y-6 animate-enter-up">
                 <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-secondary text-secondary-foreground text-xs font-medium">
                   <Sparkle weight="duotone" className="w-4 h-4 text-primary" />
                   Powered by NVIDIA NIM &amp; Neon Serverless
@@ -151,7 +200,7 @@ const Dashboard = () => {
                 </h1>
 
                 <p className="text-base sm:text-lg text-muted-foreground max-w-xl leading-relaxed">
-                  Upload a PDF, DOCX, or raw lecture notes. LarahCacheDeck extracts clean concepts,
+                  Upload a PDF, DOCX, or raw lecture notes. CacheDeck extracts clean concepts,
                   generates balanced quizzes and explanations, and schedules reviews with SM-2 spaced repetition.
                 </p>
 
@@ -160,10 +209,10 @@ const Dashboard = () => {
                     variant="gradient"
                     size="lg"
                     onClick={() => setAuthOpen(true)}
-                    className="rounded-xl px-6 font-semibold"
+                    className="rounded-xl px-6 font-semibold group"
                   >
                     Start Studying Free
-                    <ArrowRight className="w-4 h-4 ml-1" />
+                    <ArrowRight className="w-4 h-4 ml-1 transition-transform duration-200 group-hover:translate-x-1" />
                   </Button>
                   <Button
                     variant="outline"
@@ -193,7 +242,7 @@ const Dashboard = () => {
               </div>
 
               {/* Interactive Live 3D Sample Flashcard */}
-              <div className="lg:col-span-6">
+              <div className="lg:col-span-6 animate-enter-up" style={{ animationDelay: "100ms" }}>
                 <div className="relative max-w-lg mx-auto">
                   <div
                     className="flip-card cursor-pointer select-none"
@@ -227,22 +276,22 @@ const Dashboard = () => {
                         </p>
                       </Card>
 
-                      <Card className="flip-card-back gradient-primary shadow-card-hover p-7 flex flex-col justify-between text-white">
+                      <Card className="flip-card-back gradient-primary shadow-card-hover p-7 flex flex-col justify-between text-primary-foreground">
                         <div className="flex items-center justify-between">
-                          <Badge className="bg-white/20 text-white border-0 font-mono text-xs">
+                          <Badge className="bg-background/20 text-primary-foreground border-0 font-mono text-xs">
                             Answer
                           </Badge>
-                          <span className="text-xs font-mono text-white/80">SM-2 Ready</span>
+                          <span className="text-xs font-mono text-primary-foreground/85">SM-2 Ready</span>
                         </div>
                         <div className="space-y-3 text-center">
                           <p className="text-lg sm:text-xl font-semibold leading-snug">
                             {sample.answer}
                           </p>
-                          <p className="text-xs sm:text-sm text-white/90 bg-black/15 rounded-xl p-3">
+                          <p className="text-xs sm:text-sm text-primary-foreground/95 bg-black/15 rounded-xl p-3">
                             {sample.explanation}
                           </p>
                         </div>
-                        <p className="text-xs text-white/80 text-center">Click to flip back</p>
+                        <p className="text-xs text-primary-foreground/85 text-center">Click to flip back</p>
                       </Card>
                     </div>
                   </div>
@@ -269,20 +318,20 @@ const Dashboard = () => {
           </section>
 
           {/* Feature Bento */}
-          <section className="border-t border-border/70 bg-card/40 py-14">
+          <section className="border-t border-border/70 bg-card/40 backdrop-blur-sm py-14">
             <div className="container mx-auto px-4 md:px-6">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5">
+                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-[transform,box-shadow] duration-200 hover:-translate-y-1">
                   <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-4">
                     <Brain weight="duotone" className="w-6 h-6" />
                   </div>
                   <h3 className="text-lg font-bold mb-2">NVIDIA NIM Generation</h3>
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    Choose Balanced (GLM-5.3 Flash), Fast (Nemotron 3.5 Lightning), or Deep (Nemotron 3 Ultra) for PDFs, DOCX, Markdown, and pasted notes.
+                    Choose Fast (Nemotron 3.5 Lightning), Balanced (GLM-5.3 Flash), or Deep (Nemotron 3 Ultra) for PDFs, DOCX, Markdown, and pasted notes.
                   </p>
                 </Card>
 
-                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5">
+                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-[transform,box-shadow] duration-200 hover:-translate-y-1">
                   <div className="w-11 h-11 rounded-xl bg-accent/15 text-accent flex items-center justify-center mb-4">
                     <ClockCountdown weight="duotone" className="w-6 h-6" />
                   </div>
@@ -292,7 +341,7 @@ const Dashboard = () => {
                   </p>
                 </Card>
 
-                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5">
+                <Card className="p-6 gradient-card shadow-card hover:shadow-card-hover transition-[transform,box-shadow] duration-200 hover:-translate-y-1">
                   <div className="w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
                     <ShareNetwork weight="duotone" className="w-6 h-6" />
                   </div>
@@ -313,12 +362,12 @@ const Dashboard = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
       <main className="container mx-auto px-4 md:px-6 py-6 md:py-8 flex-1 space-y-8">
         {/* Top Greeting & Quick Actions */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 animate-enter-up">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold">
               Welcome back, {displayName || user?.name || user?.email?.split("@")[0] || "Learner"}
@@ -381,14 +430,14 @@ const Dashboard = () => {
           </div>
 
           {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[...Array(3)].map((_, i) => (
-                <Card key={i} className="p-6 h-48 animate-pulse bg-muted/40" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <DeckCardSkeleton key={i} />
               ))}
             </div>
           ) : activeTab === "my-decks" ? (
             filteredDecks.length === 0 ? (
-              <Card className="p-12 text-center gradient-card">
+              <Card className="p-12 text-center gradient-card animate-enter-up">
                 <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-4">
                   <PackageOpen className="h-8 w-8" />
                 </div>
@@ -409,7 +458,7 @@ const Dashboard = () => {
               </Card>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {filteredDecks.map((deck) => {
+                {filteredDecks.map((deck, i) => {
                   const pct =
                     deck.card_count > 0
                       ? Math.round(((deck.mastered_count || 0) / deck.card_count) * 100)
@@ -417,17 +466,20 @@ const Dashboard = () => {
                   return (
                     <Card
                       key={deck.id}
+                      onMouseEnter={() => prefetchDeck(deck.id)}
+                      onFocus={() => prefetchDeck(deck.id)}
                       onClick={() => navigate(`/study/${deck.id}`)}
-                      className="p-5 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-4"
+                      style={{ animationDelay: `${Math.min(i, 8) * 50}ms` }}
+                      className="group p-5 gradient-card shadow-card hover:shadow-card-hover hover:border-primary/40 transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-1 cursor-pointer flex flex-col justify-between gap-4 animate-enter-up"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="w-10 h-10 rounded-xl gradient-primary flex items-center justify-center text-white shadow-sm">
+                          <div className="w-10 h-10 rounded-xl gradient-primary flex items-center justify-center text-primary-foreground shadow-sm transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3">
                             <Lightning weight="duotone" className="w-5 h-5" />
                           </div>
                           <div className="flex items-center gap-1.5">
                             {(deck.due_count || 0) > 0 && (
-                              <Badge variant="secondary" className="text-[11px] font-mono">
+                              <Badge variant="secondary" className="text-[11px] font-mono tabular-nums">
                                 {deck.due_count} due
                               </Badge>
                             )}
@@ -446,7 +498,7 @@ const Dashboard = () => {
                         </div>
 
                         <div className="space-y-1.5">
-                          <div className="flex justify-between text-xs text-muted-foreground">
+                          <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
                             <span>{deck.card_count} cards</span>
                             <span>{pct}% mastered</span>
                           </div>
@@ -463,9 +515,10 @@ const Dashboard = () => {
                           variant="ghost"
                           size="sm"
                           onClick={() => navigate(`/study/${deck.id}`)}
-                          className="text-primary font-semibold"
+                          className="text-primary font-semibold group/btn"
                         >
-                          Study →
+                          Study
+                          <ArrowRight className="w-3.5 h-3.5 ml-1 transition-transform duration-200 group-hover:translate-x-1" />
                         </Button>
                       </div>
                     </Card>
@@ -474,20 +527,23 @@ const Dashboard = () => {
               </div>
             )
           ) : sharedDecks.length === 0 ? (
-            <Card className="p-12 text-center gradient-card">
+            <Card className="p-12 text-center gradient-card animate-enter-up">
               <Users className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
               <h2 className="text-lg font-bold mb-1">No shared decks yet</h2>
               <p className="text-sm text-muted-foreground">
-                When someone shares a LarahCacheDeck link with you, it will appear here.
+                When someone shares a CacheDeck link with you, it will appear here.
               </p>
             </Card>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {sharedDecks.map((deck) => (
+              {sharedDecks.map((deck, i) => (
                 <Card
                   key={deck.deck_id}
+                  onMouseEnter={() => prefetchDeck(deck.deck_id)}
+                  onFocus={() => prefetchDeck(deck.deck_id)}
                   onClick={() => navigate(`/study/${deck.deck_id}`)}
-                  className="p-5 gradient-card shadow-card hover:shadow-card-hover transition-smooth hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-4"
+                  style={{ animationDelay: `${Math.min(i, 8) * 50}ms` }}
+                  className="group p-5 gradient-card shadow-card hover:shadow-card-hover hover:border-primary/40 transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-1 cursor-pointer flex flex-col justify-between gap-4 animate-enter-up"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -503,8 +559,11 @@ const Dashboard = () => {
                     </p>
                   </div>
                   <div className="pt-3 border-t border-border flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">{deck.card_count} cards</span>
-                    <span className="text-primary font-semibold">Study →</span>
+                    <span className="text-muted-foreground tabular-nums">{deck.card_count} cards</span>
+                    <span className="text-primary font-semibold inline-flex items-center gap-1">
+                      Study
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                    </span>
                   </div>
                 </Card>
               ))}

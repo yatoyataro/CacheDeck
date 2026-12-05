@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryCache";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { BottomNavigation } from "@/components/mobile/BottomNavigation";
@@ -190,8 +192,9 @@ function AiConfigPanel({
 
 const Upload = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
 
   const [dragActive, setDragActive] = useState(false);
   const [fileName, setFileName] = useState("");
@@ -269,6 +272,8 @@ const Upload = () => {
     setProgressMessage("Done!");
     setPendingUpload(null);
     setLastError(null);
+    queryClient.invalidateQueries({ queryKey: queryKeys.decks(user?.id) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
     toast({
       title: "Deck created!",
       description: res.fallback_used
@@ -373,6 +378,8 @@ const Upload = () => {
       });
 
       setProgress(100);
+      queryClient.invalidateQueries({ queryKey: queryKeys.decks(user?.id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
       toast({
         title: "Deck created!",
         description: res.fallback_used
@@ -430,6 +437,8 @@ const Upload = () => {
         description: deckDescription.trim() || undefined,
         cards,
       });
+      queryClient.invalidateQueries({ queryKey: queryKeys.decks(user?.id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
       toast({ title: "Deck created!", description: `Saved ${res.cardCount} cards.` });
       navigate(`/study/${res.deck.id}`);
     } catch (err) {
@@ -444,7 +453,7 @@ const Upload = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
       <main className="container mx-auto px-4 md:px-6 py-6 md:py-8 flex-1 max-w-4xl">

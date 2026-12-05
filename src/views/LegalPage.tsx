@@ -21,7 +21,7 @@ const LegalPage = ({ topic }: { topic: LegalTopic }) => {
   const { title, icon: Icon, updated } = meta[topic];
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
       <main className="container mx-auto px-4 md:px-6 py-8 flex-1 max-w-3xl space-y-6">
@@ -45,14 +45,14 @@ const LegalPage = ({ topic }: { topic: LegalTopic }) => {
             </div>
             <div>
               <h1 className="text-2xl font-bold">{title}</h1>
-              <p className="text-xs text-muted-foreground">LarahCacheDeck · Last updated {updated}</p>
+              <p className="text-xs text-muted-foreground">CacheDeck · Last updated {updated}</p>
             </div>
           </div>
 
           {topic === "privacy" && (
             <div className="space-y-4 text-sm text-muted-foreground leading-relaxed">
               <p>
-                LarahCacheDeck collects only the minimum data needed to run your flashcard studio: your account identifier and email (managed by Neon Auth), your decks, cards, study statistics, and documents you choose to upload.
+                CacheDeck collects only the minimum data needed to run your flashcard studio: your account identifier and email (managed by Neon Auth), your decks, cards, study statistics, and documents you choose to upload.
               </p>
               <h2 className="text-base font-semibold text-foreground">Infrastructure &amp; AI Processing</h2>
               <ul className="list-disc pl-5 space-y-1.5">
@@ -70,7 +70,7 @@ const LegalPage = ({ topic }: { topic: LegalTopic }) => {
           {topic === "terms" && (
             <div className="space-y-4 text-sm text-muted-foreground leading-relaxed">
               <p>
-                By using LarahCacheDeck, you agree to upload only study materials you have the right to use and not to abuse or attempt to bypass authentication, rate limits, or storage quotas.
+                By using CacheDeck, you agree to upload only study materials you have the right to use and not to abuse or attempt to bypass authentication, rate limits, or storage quotas.
               </p>
               <h2 className="text-base font-semibold text-foreground">AI-Generated Content</h2>
               <p>
@@ -86,11 +86,12 @@ const LegalPage = ({ topic }: { topic: LegalTopic }) => {
           {topic === "cookies" && (
             <div className="space-y-4 text-sm text-muted-foreground leading-relaxed">
               <p>
-                LarahCacheDeck does not use third-party advertising cookies or behavioral tracking scripts.
+                CacheDeck does not use third-party advertising cookies or behavioral tracking scripts.
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li><strong>Essential Auth Cookies:</strong> HTTP-only session cookies managed by Neon Auth to keep you signed in securely.</li>
-                <li><strong>Local Storage Preferences:</strong> Optional browser storage for your light/dark theme (`darkMode`), cookie consent choice (`lcd_cookie_consent_v1`), and pending share-link redirects.</li>
+                <li><strong>Client-Side Performance Cache:</strong> Temporary in-memory TanStack Query cache and tab-scoped <code>sessionStorage</code> (<code>cachedeck_query_cache_v1</code>, 5-minute TTL) for deck lists, cards, and study statistics so page navigation and card transitions feel instant. Auth tokens are never written to browser storage, and all caches are cleared on sign-out or tab close.</li>
+                <li><strong>Local Storage Preferences:</strong> Optional browser storage for your light/dark theme (<code>darkMode</code>), cookie consent choice (<code>cachedeck_cookie_consent_v1</code>), and temporary shared-link redirects (<code>pending_share_token</code>).</li>
               </ul>
               <Button variant="outline" size="sm" onClick={openCookieSettings}>
                 Open Cookie Preferences
@@ -100,11 +101,13 @@ const LegalPage = ({ topic }: { topic: LegalTopic }) => {
 
           {topic === "license" && (
             <div className="space-y-4 text-sm text-muted-foreground leading-relaxed">
-              <p>LarahCacheDeck is open-source software licensed under the MIT License.</p>
+              <p>
+                CacheDeck is open-source software licensed under the MIT License (<a href="https://github.com/yatoyataro/CacheDeck" target="_blank" rel="noopener noreferrer" className="text-primary underline">github.com/yatoyataro/CacheDeck</a>).
+              </p>
               <pre className="p-4 rounded-xl bg-muted text-xs font-mono overflow-x-auto text-foreground">
 {`MIT License
 
-Copyright (c) 2025-2026 YatoYataro / LarahCacheDeck
+Copyright (c) 2025-2026 YatoYataro / CacheDeck
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

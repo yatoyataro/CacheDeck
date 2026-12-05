@@ -54,3 +54,65 @@ export async function canAccessDeck(userId: string, deckId: string): Promise<{ a
   const isOwner = row.user_id === userId;
   return { allowed: isOwner || Boolean(row.is_shared), isOwner };
 }
+
+export interface BatchCardRowInput {
+  question?: string;
+  answer?: string;
+  explanation?: string | null;
+  card_type?: string;
+  options?: string[] | null;
+  correct_option_index?: number | null;
+  tags?: string[] | null;
+  difficulty?: number;
+}
+
+export async function insertCardsBatch(
+  db: DbSql,
+  deckId: string,
+  uploadId: string | null,
+  cards: BatchCardRowInput[]
+) {
+  if (cards.length === 0) return [];
+  const rows = cards.map((card, i) => ({
+    question: card.question || "",
+    answer: card.answer || "",
+    explanation: card.explanation || "",
+    card_type: card.card_type || "flashcard",
+    options: card.options ?? null,
+    correct_option_index: card.correct_option_index ?? null,
+    tags: card.tags ?? [],
+    position: i,
+    difficulty: typeof card.difficulty === "number" ? card.difficulty : 3,
+  }));
+
+  return await db`
+    INSERT INTO cards (
+      deck_id, upload_id, question, answer, explanation, card_type,
+      options, correct_option_index, tags, position, difficulty
+    )
+    SELECT
+      ${deckId}::uuid,
+      ${uploadId}::uuid,
+      r.question,
+      r.answer,
+      NULLIF(r.explanation, ''),
+      r.card_type,
+      r.options,
+      r.correct_option_index,
+      COALESCE(ARRAY(SELECT jsonb_array_elements_text(COALESCE(r.tags, '[]'::jsonb))), '{}'::text[]),
+      r.position,
+      r.difficulty
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(
+      question TEXT,
+      answer TEXT,
+      explanation TEXT,
+      card_type VARCHAR(50),
+      options JSONB,
+      correct_option_index INTEGER,
+      tags JSONB,
+      position INTEGER,
+      difficulty INTEGER
+    )
+    RETURNING *
+  `;
+}

@@ -1,4 +1,4 @@
--- LarahCacheDeck Neon Postgres Schema (Idempotent)
+-- CacheDeck Neon Postgres Schema (Idempotent)
 -- Compatible with Neon Auth (Better Auth) TEXT user IDs
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";

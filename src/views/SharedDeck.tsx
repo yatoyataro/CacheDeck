@@ -2,6 +2,7 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useNavigate, useParams } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -102,11 +103,18 @@ const SharedDeck = () => {
     return (
       <div className="flex flex-col min-h-screen">
         <Header />
-        <main className="container mx-auto px-4 py-8 flex-1 flex items-center justify-center">
-          <div className="text-center">
-            <Loader2 className="h-12 w-12 animate-spin mx-auto mb-4 text-primary" />
-            <p className="text-muted-foreground">Loading shared deck...</p>
-          </div>
+        <main className="container mx-auto px-4 py-8 flex-1 max-w-3xl space-y-6">
+          <Skeleton className="h-9 w-36 rounded-xl" />
+          <Card className="gradient-card shadow-card p-8 space-y-5">
+            <div className="flex items-start gap-4">
+              <Skeleton className="h-16 w-16 rounded-full shrink-0" />
+              <div className="space-y-2 flex-1">
+                <Skeleton className="h-8 w-2/3" />
+                <Skeleton className="h-4 w-full" />
+              </div>
+            </div>
+            <Skeleton className="h-11 w-full rounded-xl" />
+          </Card>
         </main>
         <Footer />
       </div>

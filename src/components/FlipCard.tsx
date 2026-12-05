@@ -13,10 +13,10 @@ interface FlipCardProps {
 }
 
 const SM2_BUTTONS = [
-  { quality: 1, correct: false, label: "Again", hint: "1d", key: "1", cls: "border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10" },
-  { quality: 3, correct: true, label: "Hard", hint: "Review soon", key: "2", cls: "border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10" },
-  { quality: 4, correct: true, label: "Good", hint: "Normal", key: "3", cls: "border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10" },
-  { quality: 5, correct: true, label: "Easy", hint: "Longer", key: "4", cls: "border-teal-500/40 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10" },
+  { quality: 1, correct: false, label: "Again", hint: "1d", key: "1", cls: "border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/70" },
+  { quality: 3, correct: true, label: "Hard", hint: "Review soon", key: "2", cls: "border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 hover:text-amber-600 dark:hover:text-amber-400 hover:border-amber-500/70" },
+  { quality: 4, correct: true, label: "Good", hint: "Normal", key: "3", cls: "border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400 hover:border-emerald-500/70" },
+  { quality: 5, correct: true, label: "Easy", hint: "Longer", key: "4", cls: "border-teal-500/40 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 hover:border-teal-500/70" },
 ];
 
 export const FlipCard = ({
@@ -64,7 +64,7 @@ export const FlipCard = ({
   }, [showAnswerButtons, isFlipped, buttonClicked, isProcessing, handleRate]);
 
   return (
-    <div className="w-full max-w-2xl mx-auto space-y-5">
+    <div key={card.id} className="w-full max-w-2xl mx-auto space-y-5 animate-card-enter">
       <div
         className="flip-card w-full cursor-pointer select-none"
         onClick={() => !buttonClicked && setIsFlipped((v) => !v)}
@@ -103,20 +103,20 @@ export const FlipCard = ({
           </Card>
 
           {/* Back */}
-          <Card className="flip-card-back gradient-primary shadow-card-hover p-6 sm:p-8 flex flex-col items-center justify-center text-white">
+          <Card className="flip-card-back gradient-primary shadow-card-hover p-6 sm:p-8 flex flex-col items-center justify-center text-primary-foreground">
             <div className="text-center w-full max-w-xl space-y-4">
-              <Badge className="bg-white/20 text-white border-0 font-mono text-xs">
+              <Badge className="bg-background/20 text-primary-foreground border-0 font-mono text-xs">
                 Answer
               </Badge>
               <p className="text-lg sm:text-2xl font-semibold leading-relaxed overflow-wrap-anywhere">
                 {card.answer}
               </p>
               {card.explanation && (
-                <p className="text-xs sm:text-sm text-white/90 bg-black/15 rounded-xl px-4 py-3 leading-relaxed">
+                <p className="text-xs sm:text-sm text-primary-foreground/95 bg-black/15 rounded-xl px-4 py-3 leading-relaxed">
                   {card.explanation}
                 </p>
               )}
-              <p className="text-white/75 text-xs pt-1">
+              <p className="text-primary-foreground/80 text-xs pt-1">
                 Tap card to flip back
               </p>
             </div>
@@ -125,7 +125,7 @@ export const FlipCard = ({
       </div>
 
       {showAnswerButtons && isFlipped && !buttonClicked && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 animate-enter-up">
           {SM2_BUTTONS.map((btn) => (
             <Button
               key={btn.label}
@@ -136,7 +136,7 @@ export const FlipCard = ({
                 e.stopPropagation();
                 handleRate(btn.correct, btn.quality);
               }}
-              className={`h-auto py-2.5 px-3 flex flex-col items-center gap-0.5 rounded-xl transition-smooth ${btn.cls}`}
+              className={`h-auto py-2.5 px-3 flex flex-col items-center gap-0.5 rounded-xl transition-[transform,background-color,border-color] duration-150 active:scale-[0.97] ${btn.cls}`}
             >
               <span className="font-semibold text-sm flex items-center gap-1.5">
                 {btn.label}

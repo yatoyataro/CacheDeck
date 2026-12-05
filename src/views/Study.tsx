@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { BottomNavigation } from "@/components/mobile/BottomNavigation";
@@ -8,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import { StudyOverviewSkeleton } from "@/components/ui/skeleton";
 import { FlipCard } from "@/components/FlipCard";
 import { MultipleChoice } from "@/components/MultipleChoice";
 import { CardEditor } from "@/components/CardEditor";
@@ -35,9 +37,11 @@ import {
   UserX,
   Trophy,
   Clock,
+  Loader2,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { queryKeys } from "@/lib/queryCache";
 import * as deckService from "@/services/deckService";
 import * as statsService from "@/services/statsService";
 import * as sharingService from "@/services/sharingService";
@@ -47,101 +51,128 @@ const Study = () => {
   const { deckId } = useParams();
   const { toast } = useToast();
   const { user, loading: authLoading } = useAuth();
-
-  const [deck, setDeck] = useState<(deckService.Deck & { isOwner?: boolean }) | null>(null);
-  const [deckCards, setDeckCards] = useState<deckService.Card[]>([]);
-  const [filteredCards, setFilteredCards] = useState<deckService.Card[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   const [currentCardIndex, setCurrentCardIndex] = useState(0);
   const [studyMode, setStudyMode] = useState<"flip" | "multiple">("flip");
+  const [modeInitialized, setModeInitialized] = useState(false);
   const [isStudying, setIsStudying] = useState(false);
   const [sessionFinished, setSessionFinished] = useState(false);
   const [score, setScore] = useState({ correct: 0, total: 0 });
   const [flaggedCards, setFlaggedCards] = useState<Set<string>>(new Set());
   const [showFlaggedOnly, setShowFlaggedOnly] = useState(false);
   const [showDueOnly, setShowDueOnly] = useState(false);
+  const [shuffledOrderIds, setShuffledOrderIds] = useState<string[] | null>(null);
+  const [mcShowingResult, setMcShowingResult] = useState(false);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [cardStartTime, setCardStartTime] = useState<number>(Date.now());
-  const [isProcessingAnswer, setIsProcessingAnswer] = useState(false);
+  const [pendingSaveCount, setPendingSaveCount] = useState(0);
   const [deleting, setDeleting] = useState(false);
+  const pendingSavesRef = useRef<Set<Promise<unknown>>>(new Set());
 
+  const canQuery = Boolean(!authLoading && user && deckId);
+
+  const deckQuery = useQuery({
+    queryKey: queryKeys.deck(deckId || "missing"),
+    queryFn: () => deckService.getDeck(deckId!),
+    enabled: canQuery,
+  });
+
+  const cardsQuery = useQuery({
+    queryKey: queryKeys.deckCards(deckId || "missing"),
+    queryFn: () => deckService.getDeckCards(deckId!),
+    enabled: canQuery,
+  });
+
+  // Prefetch deck stats in parallel so DeckStatsCard renders immediately without waterfall
   useEffect(() => {
-    async function load() {
-      if (authLoading) return;
-      if (!deckId) {
-        setError("No deck ID provided");
-        setLoading(false);
-        return;
-      }
-      if (!user) {
-        setError("Please sign in to view this deck");
-        setLoading(false);
-        return;
-      }
-
-      try {
-        setLoading(true);
-        const [deckData, cards] = await Promise.all([
-          deckService.getDeck(deckId),
-          deckService.getDeckCards(deckId),
-        ]);
-
-        if (!deckData) {
-          setError("Deck not found");
-          setLoading(false);
-          return;
-        }
-
-        setDeck(deckData);
-        setDeckCards(cards);
-        setFilteredCards(cards);
-
-        const flaggedSet = new Set<string>();
-        cards.forEach((c) => {
-          if (c.user_flagged) flaggedSet.add(c.id);
-        });
-        setFlaggedCards(flaggedSet);
-
-        // Default to multiple choice if majority are MCQs
-        const mcCount = cards.filter((c) => c.card_type === "multiple_choice" && c.options?.length).length;
-        if (mcCount > 0 && mcCount >= cards.length / 2) {
-          setStudyMode("multiple");
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load deck");
-      } finally {
-        setLoading(false);
-      }
+    if (canQuery && deckId) {
+      queryClient.prefetchQuery({
+        queryKey: queryKeys.deckStats(deckId),
+        queryFn: () => statsService.getDeckStats(deckId),
+      });
     }
-    load();
-  }, [deckId, user, authLoading]);
+  }, [canQuery, deckId, queryClient]);
+
+  const deck = deckQuery.data ?? null;
+  const deckCards = cardsQuery.data ?? [];
 
   useEffect(() => {
+    setModeInitialized(false);
+    setShuffledOrderIds(null);
+  }, [deckId]);
+
+  useEffect(() => {
+    if (!cardsQuery.data) return;
+    const nextFlagged = new Set<string>();
+    for (const c of cardsQuery.data) {
+      if (c.user_flagged) nextFlagged.add(c.id);
+    }
+    setFlaggedCards(nextFlagged);
+
+    if (!modeInitialized && cardsQuery.data.length > 0) {
+      const mcCount = cardsQuery.data.filter(
+        (c) => c.card_type === "multiple_choice" && c.options?.length
+      ).length;
+      if (mcCount > 0 && mcCount >= cardsQuery.data.length / 2) {
+        setStudyMode("multiple");
+      }
+      setModeInitialized(true);
+    }
+  }, [cardsQuery.data, modeInitialized]);
+
+  const filteredCards = useMemo(() => {
     let next = deckCards;
     if (studyMode === "multiple") {
-      next = next.filter((c) => c.card_type === "multiple_choice" && c.options && c.options.length >= 2);
+      next = next.filter(
+        (c) => c.card_type === "multiple_choice" && c.options && c.options.length >= 2
+      );
     }
     if (showFlaggedOnly) {
       next = next.filter((c) => flaggedCards.has(c.id));
     }
     if (showDueOnly) {
       const now = Date.now();
-      next = next.filter((c) => !c.next_review_at || new Date(c.next_review_at).getTime() <= now);
+      next = next.filter(
+        (c) => !c.next_review_at || new Date(c.next_review_at).getTime() <= now
+      );
     }
-    setFilteredCards(next);
-  }, [deckCards, studyMode, showFlaggedOnly, showDueOnly, flaggedCards]);
+    if (shuffledOrderIds && shuffledOrderIds.length > 0) {
+      const orderMap = new Map(shuffledOrderIds.map((id, idx) => [id, idx]));
+      return [...next].sort(
+        (a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999)
+      );
+    }
+    return next;
+  }, [
+    deckCards,
+    studyMode,
+    showFlaggedOnly,
+    showDueOnly,
+    showFlaggedOnly ? flaggedCards : null,
+    shuffledOrderIds,
+  ]);
 
   useEffect(() => {
     setCurrentCardIndex(0);
     setCardStartTime(Date.now());
+    setMcShowingResult(false);
   }, [deckId, studyMode, showFlaggedOnly, showDueOnly]);
+
+  useEffect(() => {
+    setMcShowingResult(false);
+  }, [currentCardIndex]);
 
   const isSharedDeck = deck ? deck.isOwner === false : false;
   const currentCard = filteredCards[currentCardIndex];
-  const progress = filteredCards.length > 0 ? ((currentCardIndex + 1) / filteredCards.length) * 100 : 0;
+  const progress =
+    filteredCards.length > 0 ? ((currentCardIndex + 1) / filteredCards.length) * 100 : 0;
+
+  const setDeckCardsCache = (nextCards: deckService.Card[]) => {
+    if (!deckId) return;
+    queryClient.setQueryData(queryKeys.deckCards(deckId), nextCards);
+  };
 
   const handleStartStudying = async () => {
     if (!deckId) return;
@@ -149,6 +180,7 @@ const Study = () => {
     setScore({ correct: 0, total: 0 });
     setCurrentCardIndex(0);
     setCardStartTime(Date.now());
+    setMcShowingResult(false);
     setIsStudying(true);
 
     try {
@@ -166,88 +198,143 @@ const Study = () => {
     }
   };
 
-  const handleFinishSession = async (finalScore: { correct: number; total: number }) => {
-    setSessionFinished(true);
-    if (sessionId) {
-      try {
-        await statsService.completeStudySession(sessionId, {
-          cardsStudied: finalScore.total,
-          cardsCorrect: finalScore.correct,
-        });
-      } catch (err) {
-        console.warn("Could not complete session:", err);
+  const handleFinishSession = useCallback(
+    async (finalScore: { correct: number; total: number }) => {
+      setSessionFinished(true);
+      setMcShowingResult(false);
+
+      if (pendingSavesRef.current.size > 0) {
+        await Promise.allSettled([...pendingSavesRef.current]);
       }
-    }
-  };
 
-  const handleAnswer = async (correct: boolean, qualityOrOption?: number) => {
-    if (!currentCard || isProcessingAnswer) return;
-    setIsProcessingAnswer(true);
-
-    const nextScore = {
-      correct: score.correct + (correct ? 1 : 0),
-      total: score.total + 1,
-    };
-    setScore(nextScore);
-
-    const responseTime = Number(((Date.now() - cardStartTime) / 1000).toFixed(2));
-
-    try {
-      const stats = await statsService.updateCardStats(currentCard.id, {
-        correct,
-        quality: studyMode === "flip" ? qualityOrOption : undefined,
-        selectedOptionIndex: studyMode === "multiple" ? qualityOrOption : undefined,
-        sessionId: sessionId || undefined,
-        responseTime,
-        interactionType: studyMode === "multiple" ? "multiple_choice" : "flip",
-      });
-
-      if (stats.auto_flagged) {
-        setFlaggedCards((prev) => new Set(prev).add(currentCard.id));
-        toast({
-          title: "Card auto-flagged",
-          description: "Accuracy dropped below 50%. Added to Flagged for focused review.",
-        });
+      if (sessionId) {
+        try {
+          await statsService.completeStudySession(sessionId, {
+            cardsStudied: finalScore.total,
+            cardsCorrect: finalScore.correct,
+          });
+        } catch (err) {
+          console.warn("Could not complete session:", err);
+        }
       }
-    } catch (err) {
-      console.warn("Failed to record card stats:", err);
-    }
 
-    setTimeout(() => {
-      if (currentCardIndex < filteredCards.length - 1) {
+      if (deckId) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.deckStats(deckId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.deckCards(deckId) });
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.decks(user?.id) });
+    },
+    [sessionId, deckId, queryClient, user?.id]
+  );
+
+  const handleAnswer = useCallback(
+    (correct: boolean, qualityOrOption?: number) => {
+      if (!currentCard) return;
+
+      const answeredCardId = currentCard.id;
+      const nextScore = {
+        correct: score.correct + (correct ? 1 : 0),
+        total: score.total + 1,
+      };
+      setScore(nextScore);
+
+      const responseTime = Number(((Date.now() - cardStartTime) / 1000).toFixed(2));
+      const isLast = currentCardIndex >= filteredCards.length - 1;
+
+      // Persist stats in the background (register before finishing so final card is flushed)
+      setPendingSaveCount((c) => c + 1);
+      const savePromise = statsService
+        .updateCardStats(answeredCardId, {
+          correct,
+          quality: studyMode === "flip" ? qualityOrOption : undefined,
+          selectedOptionIndex: studyMode === "multiple" ? qualityOrOption : undefined,
+          sessionId: sessionId || undefined,
+          responseTime,
+          interactionType: studyMode === "multiple" ? "multiple_choice" : "flip",
+        })
+        .then((stats) => {
+          if (stats.auto_flagged) {
+            setFlaggedCards((prev) => new Set(prev).add(answeredCardId));
+            toast({
+              title: "Card auto-flagged",
+              description: "Accuracy dropped below 50%. Added to Flagged for focused review.",
+            });
+          }
+        })
+        .catch((err) => {
+          console.warn("Failed to record card stats:", err);
+          toast({
+            title: "Sync warning",
+            description: "Could not save your last card response.",
+            variant: "destructive",
+          });
+        })
+        .finally(() => {
+          pendingSavesRef.current.delete(savePromise);
+          setPendingSaveCount((c) => Math.max(0, c - 1));
+        });
+
+      pendingSavesRef.current.add(savePromise);
+
+      // Optimistically advance immediately for zero-lag card transitions
+      setMcShowingResult(false);
+      if (!isLast) {
         setCurrentCardIndex((i) => i + 1);
         setCardStartTime(Date.now());
       } else {
-        handleFinishSession(nextScore);
+        void handleFinishSession(nextScore);
       }
-      setIsProcessingAnswer(false);
-    }, 220);
-  };
+    },
+    [
+      currentCard,
+      score,
+      cardStartTime,
+      currentCardIndex,
+      filteredCards.length,
+      studyMode,
+      sessionId,
+      handleFinishSession,
+      toast,
+    ]
+  );
 
   const handleToggleFlag = async () => {
     if (!currentCard) return;
-    const nextFlagged = !flaggedCards.has(currentCard.id);
+    const cardId = currentCard.id;
+    const nextFlagged = !flaggedCards.has(cardId);
     setFlaggedCards((prev) => {
       const next = new Set(prev);
-      if (nextFlagged) next.add(currentCard.id);
-      else next.delete(currentCard.id);
+      if (nextFlagged) next.add(cardId);
+      else next.delete(cardId);
       return next;
     });
     try {
-      await statsService.toggleCardFlag(currentCard.id, nextFlagged);
+      await statsService.toggleCardFlag(cardId, nextFlagged);
+      if (deckId) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.deckStats(deckId) });
+      }
     } catch {
+      // Revert optimistic toggle on failure
+      setFlaggedCards((prev) => {
+        const next = new Set(prev);
+        if (nextFlagged) next.delete(cardId);
+        else next.add(cardId);
+        return next;
+      });
       toast({ title: "Could not update flag", variant: "destructive" });
     }
   };
 
   const handleShuffle = () => {
-    const copy = [...filteredCards];
-    for (let i = copy.length - 1; i > 0; i--) {
+    const ids = filteredCards.map((c) => c.id);
+    for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
+      [ids[i], ids[j]] = [ids[j], ids[i]];
     }
-    setFilteredCards(copy);
+    setShuffledOrderIds(ids);
     setCurrentCardIndex(0);
+    setMcShowingResult(false);
     toast({ title: "Deck shuffled" });
   };
 
@@ -257,9 +344,12 @@ const Study = () => {
       setDeleting(true);
       if (isSharedDeck) {
         await sharingService.removeSharedDeck(deckId);
+        queryClient.invalidateQueries({ queryKey: queryKeys.sharedDecks(user?.id) });
         toast({ title: "Removed from shared decks" });
       } else {
         await deckService.deleteDeck(deckId);
+        queryClient.invalidateQueries({ queryKey: queryKeys.decks(user?.id) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.userStats(user?.id) });
         toast({ title: "Deck deleted" });
       }
       navigate("/");
@@ -274,13 +364,22 @@ const Study = () => {
     }
   };
 
+  const loading = authLoading || (canQuery && (deckQuery.isLoading || cardsQuery.isLoading));
+  const error = !deckId
+    ? "No deck ID provided"
+    : !authLoading && !user
+      ? "Please sign in to view this deck"
+      : deckQuery.error instanceof Error
+        ? deckQuery.error.message
+        : cardsQuery.error instanceof Error
+          ? cardsQuery.error.message
+          : null;
+
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="min-h-screen flex flex-col">
         <Header />
-        <main className="flex-1 flex items-center justify-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary" />
-        </main>
+        <StudyOverviewSkeleton />
         <Footer />
       </div>
     );
@@ -288,10 +387,10 @@ const Study = () => {
 
   if (error || !deck) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="min-h-screen flex flex-col">
         <Header />
         <main className="flex-1 flex items-center justify-center p-4">
-          <Card className="p-8 max-w-md w-full text-center space-y-4">
+          <Card className="p-8 max-w-md w-full text-center space-y-4 gradient-card shadow-card">
             <h2 className="text-xl font-bold">{error || "Deck not found"}</h2>
             <Button variant="gradient" onClick={() => navigate("/")}>
               Back to Dashboard
@@ -303,8 +402,10 @@ const Study = () => {
     );
   }
 
+  const isLastCard = currentCardIndex >= filteredCards.length - 1;
+
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
       <main className="container mx-auto px-4 md:px-6 py-6 flex-1 space-y-6">
@@ -349,19 +450,19 @@ const Study = () => {
         </div>
 
         {!isStudying ? (
-          <div className="space-y-6">
+          <div className="space-y-6 animate-enter-up">
             <DeckStatsCard deckId={deckId!} />
             <CardEditor
               deckId={deckId!}
               cards={deckCards}
-              onCardsUpdate={setDeckCards}
+              onCardsUpdate={setDeckCardsCache}
               onStartStudying={handleStartStudying}
               isSharedDeck={isSharedDeck}
             />
           </div>
         ) : sessionFinished ? (
-          <Card className="max-w-xl mx-auto p-8 text-center gradient-card shadow-card-hover space-y-6">
-            <div className="w-16 h-16 rounded-2xl gradient-primary flex items-center justify-center text-white mx-auto">
+          <Card className="max-w-xl mx-auto p-8 text-center gradient-card shadow-card-hover space-y-6 animate-card-enter">
+            <div className="w-16 h-16 rounded-2xl gradient-primary flex items-center justify-center text-primary-foreground mx-auto">
               <Trophy className="w-8 h-8" />
             </div>
             <div>
@@ -370,15 +471,15 @@ const Study = () => {
             </div>
             <div className="grid grid-cols-3 gap-3 py-4 border-y border-border">
               <div>
-                <p className="text-2xl font-bold">{score.total}</p>
+                <p className="text-2xl font-bold tabular-nums">{score.total}</p>
                 <p className="text-xs text-muted-foreground">Studied</p>
               </div>
               <div>
-                <p className="text-2xl font-bold text-emerald-500">{score.correct}</p>
+                <p className="text-2xl font-bold text-emerald-500 tabular-nums">{score.correct}</p>
                 <p className="text-xs text-muted-foreground">Correct</p>
               </div>
               <div>
-                <p className="text-2xl font-bold text-primary">
+                <p className="text-2xl font-bold text-primary tabular-nums">
                   {score.total > 0 ? Math.round((score.correct / score.total) * 100) : 0}%
                 </p>
                 <p className="text-xs text-muted-foreground">Accuracy</p>
@@ -439,18 +540,26 @@ const Study = () => {
             {/* Progress */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs sm:text-sm text-muted-foreground">
-                <span>
+                <span className="tabular-nums">
                   Card {filteredCards.length > 0 ? currentCardIndex + 1 : 0} of {filteredCards.length}
                 </span>
-                <span className="font-mono">
-                  Score: {score.correct}/{score.total}
-                </span>
+                <div className="flex items-center gap-3">
+                  {pendingSaveCount > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-muted-foreground">
+                      <Loader2 className="w-3 h-3 animate-spin text-primary" />
+                      Syncing
+                    </span>
+                  )}
+                  <span className="font-mono tabular-nums">
+                    Score: {score.correct}/{score.total}
+                  </span>
+                </div>
               </div>
               <Progress value={progress} className="h-2" />
             </div>
 
             {filteredCards.length === 0 ? (
-              <Card className="p-10 text-center space-y-3">
+              <Card className="p-10 text-center space-y-3 gradient-card shadow-card">
                 <p className="font-semibold">No cards match your current filters.</p>
                 <Button
                   variant="outline"
@@ -483,16 +592,18 @@ const Study = () => {
 
                 {studyMode === "flip" ? (
                   <FlipCard
+                    key={currentCard.id}
                     card={currentCard}
                     onAnswer={handleAnswer}
                     showAnswerButtons
-                    isProcessing={isProcessingAnswer}
                   />
                 ) : (
                   <MultipleChoice
+                    key={currentCard.id}
                     card={currentCard}
                     onAnswer={handleAnswer}
-                    isProcessing={isProcessingAnswer}
+                    isLastCard={isLastCard}
+                    onResultStateChange={setMcShowingResult}
                   />
                 )}
 
@@ -502,27 +613,32 @@ const Study = () => {
                     size="sm"
                     disabled={currentCardIndex === 0}
                     onClick={() => {
+                      setMcShowingResult(false);
                       setCurrentCardIndex((i) => Math.max(0, i - 1));
                       setCardStartTime(Date.now());
                     }}
                   >
                     <ArrowLeft className="w-4 h-4 mr-1.5" /> Previous
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (currentCardIndex < filteredCards.length - 1) {
-                        setCurrentCardIndex((i) => i + 1);
-                        setCardStartTime(Date.now());
-                      } else {
-                        handleFinishSession(score);
-                      }
-                    }}
-                  >
-                    {currentCardIndex < filteredCards.length - 1 ? "Skip" : "Finish"}{" "}
-                    <ArrowRight className="w-4 h-4 ml-1.5" />
-                  </Button>
+
+                  {!(studyMode === "multiple" && mcShowingResult) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setMcShowingResult(false);
+                        if (!isLastCard) {
+                          setCurrentCardIndex((i) => i + 1);
+                          setCardStartTime(Date.now());
+                        } else {
+                          void handleFinishSession(score);
+                        }
+                      }}
+                    >
+                      {!isLastCard ? "Skip" : "Finish"}{" "}
+                      <ArrowRight className="w-4 h-4 ml-1.5" />
+                    </Button>
+                  )}
                 </div>
               </>
             )}

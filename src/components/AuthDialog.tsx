@@ -47,7 +47,7 @@ export function AuthDialog({ open, onOpenChange }: AuthDialogProps) {
       } else if (user) {
         toast({
           title: "Welcome back!",
-          description: "Signed in to LarahCacheDeck.",
+          description: "Signed in to CacheDeck.",
         });
         onOpenChange(false);
         setLoginEmail("");
@@ -73,7 +73,7 @@ export function AuthDialog({ open, onOpenChange }: AuthDialogProps) {
         toast({
           title: user ? "Account ready!" : "Check your email",
           description: user
-            ? "Welcome to LarahCacheDeck."
+            ? "Welcome to CacheDeck."
             : "If email verification is enabled, check your inbox to verify your account.",
         });
         onOpenChange(false);
@@ -121,7 +121,7 @@ export function AuthDialog({ open, onOpenChange }: AuthDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Welcome to LarahCacheDeck</DialogTitle>
+          <DialogTitle>Welcome to CacheDeck</DialogTitle>
           <DialogDescription>
             Sign in or create an account to sync decks, AI generation, and spaced-repetition progress.
           </DialogDescription>
@@ -190,7 +190,7 @@ export function AuthDialog({ open, onOpenChange }: AuthDialogProps) {
                 <Input
                   id="signup-name"
                   type="text"
-                  placeholder="Larah"
+                  placeholder="Alex"
                   value={signupDisplayName}
                   onChange={(e) => setSignupDisplayName(e.target.value)}
                   disabled={loading}

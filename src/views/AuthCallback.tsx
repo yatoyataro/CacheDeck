@@ -35,13 +35,13 @@ const AuthCallback = () => {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
+    <div className="min-h-screen flex items-center justify-center p-4">
       <Card className="max-w-md w-full p-8 text-center space-y-4 gradient-card shadow-card">
         {status === "loading" && <Loader2 className="w-10 h-10 animate-spin text-primary mx-auto" />}
         {status === "success" && <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />}
         {status === "error" && <XCircle className="w-10 h-10 text-destructive mx-auto" />}
         <h1 className="text-xl font-bold">
-          {status === "loading" ? "Signing you in" : status === "success" ? "Welcome to LarahCacheDeck" : "Sign-in issue"}
+          {status === "loading" ? "Signing you in" : status === "success" ? "Welcome to CacheDeck" : "Sign-in issue"}
         </h1>
         <p className="text-sm text-muted-foreground">{message}</p>
         {status === "error" && (

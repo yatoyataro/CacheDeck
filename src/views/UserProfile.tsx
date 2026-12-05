@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { BottomNavigation } from "@/components/mobile/BottomNavigation";
@@ -7,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ProfileSkeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,56 +22,75 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
+import { queryKeys, readSessionCache, writeSessionCache } from "@/lib/queryCache";
 import { authService } from "@/services/authService";
-import { deleteAccount, getProfile, updateProfile } from "@/services/profileService";
+import { deleteAccount, getProfile, updateProfile, type UserProfile as ProfileData } from "@/services/profileService";
 import { ArrowLeft, Loader2, LogOut, Mail, Save, Trash2, User } from "lucide-react";
 
 const UserProfile = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
 
-  useEffect(() => {
-    if (authLoading) return;
-    if (!isAuthenticated) {
-      navigate("/");
-      return;
-    }
-    loadProfile();
-  }, [isAuthenticated, authLoading]);
+  const profileCacheKey = `profile:${user?.id || "anon"}`;
 
-  const loadProfile = async () => {
-    try {
-      setLoading(true);
-      const profile = await getProfile();
-      setDisplayName(profile.display_name || "");
-      setAvatarUrl(profile.avatar_url || "");
-    } catch (err) {
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      navigate("/");
+    }
+  }, [isAuthenticated, authLoading, navigate]);
+
+  const profileQuery = useQuery<ProfileData>({
+    queryKey: queryKeys.profile(user?.id),
+    queryFn: async () => {
+      const fresh = await getProfile();
+      writeSessionCache(profileCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(!authLoading && isAuthenticated && user?.id),
+    staleTime: 5 * 60_000,
+    initialData: () => readSessionCache<ProfileData>(profileCacheKey),
+  });
+
+  useEffect(() => {
+    if (profileQuery.data) {
+      setDisplayName(profileQuery.data.display_name || "");
+      setAvatarUrl(profileQuery.data.avatar_url || "");
+    }
+  }, [profileQuery.data]);
+
+  useEffect(() => {
+    if (profileQuery.error) {
       toast({
         title: "Could not load profile",
-        description: err instanceof Error ? err.message : "Please try again.",
+        description:
+          profileQuery.error instanceof Error
+            ? profileQuery.error.message
+            : "Please try again.",
         variant: "destructive",
       });
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [profileQuery.error, toast]);
+
+  const loading = authLoading || (profileQuery.isLoading && !profileQuery.data);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       setSaving(true);
-      await updateProfile({
+      const updated = await updateProfile({
         display_name: displayName.trim() || null,
         avatar_url: avatarUrl.trim() || null,
       });
+      queryClient.setQueryData(queryKeys.profile(user?.id), updated);
+      writeSessionCache(profileCacheKey, updated);
       toast({
         title: "Profile saved",
         description: "Your profile has been updated.",
@@ -113,7 +134,7 @@ const UserProfile = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
       <main className="container mx-auto px-4 md:px-6 py-6 md:py-8 flex-1 max-w-2xl space-y-6">
@@ -123,14 +144,12 @@ const UserProfile = () => {
         </Button>
 
         {loading ? (
-          <Card className="p-12 flex items-center justify-center">
-            <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          </Card>
+          <ProfileSkeleton />
         ) : (
           <>
-            <Card className="p-6 gradient-card shadow-card space-y-5">
+            <Card className="p-6 gradient-card shadow-card space-y-5 animate-enter-up">
               <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl gradient-primary flex items-center justify-center text-white text-xl font-bold">
+                <div className="w-14 h-14 rounded-2xl gradient-primary flex items-center justify-center text-primary-foreground text-xl font-bold">
                   {(displayName || user?.email || "L").charAt(0).toUpperCase()}
                 </div>
                 <div>
@@ -181,13 +200,13 @@ const UserProfile = () => {
               </form>
             </Card>
 
-            <Card className="p-6 border-destructive/30 bg-destructive/5 space-y-4">
+            <Card className="p-6 border-destructive/30 bg-destructive/5 space-y-4 animate-enter-up" style={{ animationDelay: "60ms" }}>
               <div className="flex items-center gap-2 text-destructive">
                 <Trash2 className="w-5 h-5" />
                 <h2 className="text-lg font-bold">Danger Zone</h2>
               </div>
               <p className="text-sm text-muted-foreground">
-                Permanently delete your decks, cards, study history, share links, and uploaded documents from LarahCacheDeck.
+                Permanently delete your decks, cards, study history, share links, and uploaded documents from CacheDeck.
               </p>
               <AlertDialog>
                 <AlertDialogTrigger asChild>

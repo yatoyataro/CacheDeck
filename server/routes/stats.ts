@@ -30,73 +30,76 @@ statsRoutes.get("/stats/user", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
   const db = getDb();
 
-  const [deckTotals] = (await db`
-    SELECT
-      COUNT(*)::int AS total_decks,
-      COALESCE(SUM(card_count), 0)::int AS total_cards
-    FROM decks
-    WHERE user_id = ${user.id}
-  `) as Array<{ total_decks: number; total_cards: number }>;
+  const [deckTotalsRows, cardAggRows, sessionAggRows, flaggedList, recentSessions] =
+    await Promise.all([
+      db`
+        SELECT
+          COUNT(*)::int AS total_decks,
+          COALESCE(SUM(card_count), 0)::int AS total_cards
+        FROM decks
+        WHERE user_id = ${user.id}
+      `,
+      db`
+        SELECT
+          COUNT(*) FILTER (WHERE attempts > 0)::int AS cards_studied,
+          COUNT(*) FILTER (WHERE flagged = TRUE)::int AS flagged_cards,
+          COUNT(*) FILTER (WHERE next_review_at IS NOT NULL AND next_review_at <= NOW())::int AS due_cards,
+          COALESCE(SUM(attempts), 0)::int AS total_attempts,
+          COALESCE(SUM(correct), 0)::int AS total_correct,
+          COALESCE(MAX(best_streak), 0)::int AS best_streak,
+          COALESCE(AVG(current_streak) FILTER (WHERE attempts > 0), 0)::float AS avg_streak,
+          MAX(last_reviewed_at) AS last_activity
+        FROM user_card_stats
+        WHERE user_id = ${user.id}
+      `,
+      db`
+        SELECT
+          COUNT(*)::int AS total_sessions,
+          COALESCE(SUM(duration_seconds), 0)::int AS total_seconds,
+          COUNT(DISTINCT DATE(started_at)) FILTER (WHERE started_at >= NOW() - INTERVAL '30 days')::int AS days_active
+        FROM study_sessions
+        WHERE user_id = ${user.id}
+      `,
+      db`
+        SELECT
+          ucs.card_id,
+          c.deck_id,
+          d.name AS deck_name,
+          c.question,
+          ucs.attempts,
+          ucs.correct,
+          CASE WHEN ucs.attempts > 0 THEN ROUND((ucs.correct::numeric / ucs.attempts) * 100, 1)::float ELSE 0 END AS accuracy,
+          ucs.last_reviewed_at AS last_reviewed
+        FROM user_card_stats ucs
+        JOIN cards c ON c.id = ucs.card_id
+        JOIN decks d ON d.id = c.deck_id
+        WHERE ucs.user_id = ${user.id} AND ucs.flagged = TRUE
+        ORDER BY ucs.flagged_at DESC NULLS LAST
+        LIMIT 15
+      `,
+      db`
+        SELECT
+          ss.id AS session_id,
+          ss.deck_id,
+          d.name AS deck_name,
+          ss.mode,
+          ss.started_at,
+          ss.completed_at,
+          ss.cards_studied,
+          ss.cards_correct,
+          CASE WHEN ss.cards_studied > 0 THEN ROUND((ss.cards_correct::numeric / ss.cards_studied) * 100, 1)::float ELSE 0 END AS accuracy,
+          CASE WHEN ss.duration_seconds IS NOT NULL THEN ROUND(ss.duration_seconds / 60.0, 1)::float ELSE 0 END AS duration_minutes
+        FROM study_sessions ss
+        JOIN decks d ON d.id = ss.deck_id
+        WHERE ss.user_id = ${user.id}
+        ORDER BY ss.started_at DESC
+        LIMIT 10
+      `,
+    ]);
 
-  const [cardAgg] = (await db`
-    SELECT
-      COUNT(*) FILTER (WHERE attempts > 0)::int AS cards_studied,
-      COUNT(*) FILTER (WHERE flagged = TRUE)::int AS flagged_cards,
-      COUNT(*) FILTER (WHERE next_review_at IS NOT NULL AND next_review_at <= NOW())::int AS due_cards,
-      COALESCE(SUM(attempts), 0)::int AS total_attempts,
-      COALESCE(SUM(correct), 0)::int AS total_correct,
-      COALESCE(MAX(best_streak), 0)::int AS best_streak,
-      COALESCE(AVG(current_streak) FILTER (WHERE attempts > 0), 0)::float AS avg_streak,
-      MAX(last_reviewed_at) AS last_activity
-    FROM user_card_stats
-    WHERE user_id = ${user.id}
-  `) as Array<any>;
-
-  const [sessionAgg] = (await db`
-    SELECT
-      COUNT(*)::int AS total_sessions,
-      COALESCE(SUM(duration_seconds), 0)::int AS total_seconds,
-      COUNT(DISTINCT DATE(started_at)) FILTER (WHERE started_at >= NOW() - INTERVAL '30 days')::int AS days_active
-    FROM study_sessions
-    WHERE user_id = ${user.id}
-  `) as Array<any>;
-
-  const flaggedList = await db`
-    SELECT
-      ucs.card_id,
-      c.deck_id,
-      d.name AS deck_name,
-      c.question,
-      ucs.attempts,
-      ucs.correct,
-      CASE WHEN ucs.attempts > 0 THEN ROUND((ucs.correct::numeric / ucs.attempts) * 100, 1)::float ELSE 0 END AS accuracy,
-      ucs.last_reviewed_at AS last_reviewed
-    FROM user_card_stats ucs
-    JOIN cards c ON c.id = ucs.card_id
-    JOIN decks d ON d.id = c.deck_id
-    WHERE ucs.user_id = ${user.id} AND ucs.flagged = TRUE
-    ORDER BY ucs.flagged_at DESC NULLS LAST
-    LIMIT 15
-  `;
-
-  const recentSessions = await db`
-    SELECT
-      ss.id AS session_id,
-      ss.deck_id,
-      d.name AS deck_name,
-      ss.mode,
-      ss.started_at,
-      ss.completed_at,
-      ss.cards_studied,
-      ss.cards_correct,
-      CASE WHEN ss.cards_studied > 0 THEN ROUND((ss.cards_correct::numeric / ss.cards_studied) * 100, 1)::float ELSE 0 END AS accuracy,
-      CASE WHEN ss.duration_seconds IS NOT NULL THEN ROUND(ss.duration_seconds / 60.0, 1)::float ELSE 0 END AS duration_minutes
-    FROM study_sessions ss
-    JOIN decks d ON d.id = ss.deck_id
-    WHERE ss.user_id = ${user.id}
-    ORDER BY ss.started_at DESC
-    LIMIT 10
-  `;
+  const deckTotals = deckTotalsRows[0] as { total_decks: number; total_cards: number } | undefined;
+  const cardAgg = cardAggRows[0] as any;
+  const sessionAgg = sessionAggRows[0] as any;
 
   const totalCards = deckTotals?.total_cards || 0;
   const cardsStudied = cardAgg?.cards_studied || 0;
@@ -135,58 +138,74 @@ statsRoutes.get("/stats/deck/:deckId", requireAuth, async (c) => {
   if (!deckIdCheck.success) return c.json({ error: "Invalid deck ID" }, 400);
   const deckId = deckIdCheck.data;
 
-  const access = await canAccessDeck(user.id, deckId);
-  if (!access.allowed) {
-    return c.json({ error: "Deck not found" }, 404);
-  }
-
   const db = getDb();
-  const [deck] = (await db`SELECT id, name, card_count FROM decks WHERE id = ${deckId}::uuid`) as Array<any>;
-
-  const [agg] = (await db`
-    SELECT
-      COUNT(DISTINCT c.id)::int AS total_cards,
-      COUNT(DISTINCT CASE WHEN ucs.attempts > 0 THEN c.id END)::int AS cards_studied,
-      COUNT(DISTINCT CASE WHEN ucs.flagged = TRUE THEN c.id END)::int AS flagged_count,
-      COUNT(DISTINCT CASE WHEN ucs.next_review_at IS NOT NULL AND ucs.next_review_at <= NOW() THEN c.id END)::int AS due_count,
-      COALESCE(SUM(ucs.attempts), 0)::int AS total_attempts,
-      COALESCE(SUM(ucs.correct), 0)::int AS total_correct,
-      MAX(ucs.last_reviewed_at) AS last_studied_at
-    FROM cards c
-    LEFT JOIN user_card_stats ucs ON ucs.card_id = c.id AND ucs.user_id = ${user.id}
-    WHERE c.deck_id = ${deckId}::uuid
+  const deckRows = (await db`
+    SELECT d.id, d.name, d.card_count, d.user_id,
+      EXISTS (
+        SELECT 1
+        FROM shared_deck_access sda
+        JOIN deck_shares ds ON ds.id = sda.share_id
+        WHERE sda.deck_id = d.id
+          AND sda.user_id = ${user.id}
+          AND ds.is_public = TRUE
+          AND (ds.expires_at IS NULL OR ds.expires_at > NOW())
+      ) AS is_shared
+    FROM decks d
+    WHERE d.id = ${deckId}::uuid
+    LIMIT 1
   `) as Array<any>;
 
-  const [sessAgg] = (await db`
-    SELECT COUNT(*)::int AS session_count
-    FROM study_sessions
-    WHERE deck_id = ${deckId}::uuid AND user_id = ${user.id}
-  `) as Array<{ session_count: number }>;
+  if (deckRows.length === 0 || (deckRows[0].user_id !== user.id && !deckRows[0].is_shared)) {
+    return c.json({ error: "Deck not found" }, 404);
+  }
+  const deck = deckRows[0];
 
-  const flaggedCards = await db`
-    SELECT
-      c.id AS card_id,
-      c.question,
-      ucs.attempts,
-      ucs.correct,
-      CASE WHEN ucs.attempts > 0 THEN ROUND((ucs.correct::numeric / ucs.attempts) * 100, 1)::float ELSE 0 END AS accuracy,
-      ucs.last_reviewed_at AS last_reviewed
-    FROM user_card_stats ucs
-    JOIN cards c ON c.id = ucs.card_id
-    WHERE c.deck_id = ${deckId}::uuid AND ucs.user_id = ${user.id} AND ucs.flagged = TRUE
-    ORDER BY ucs.flagged_at DESC NULLS LAST
-  `;
+  const [aggRows, sessAggRows, flaggedCards, recentSessions] = await Promise.all([
+    db`
+      SELECT
+        COUNT(DISTINCT c.id)::int AS total_cards,
+        COUNT(DISTINCT CASE WHEN ucs.attempts > 0 THEN c.id END)::int AS cards_studied,
+        COUNT(DISTINCT CASE WHEN ucs.flagged = TRUE THEN c.id END)::int AS flagged_count,
+        COUNT(DISTINCT CASE WHEN ucs.next_review_at IS NOT NULL AND ucs.next_review_at <= NOW() THEN c.id END)::int AS due_count,
+        COALESCE(SUM(ucs.attempts), 0)::int AS total_attempts,
+        COALESCE(SUM(ucs.correct), 0)::int AS total_correct,
+        MAX(ucs.last_reviewed_at) AS last_studied_at
+      FROM cards c
+      LEFT JOIN user_card_stats ucs ON ucs.card_id = c.id AND ucs.user_id = ${user.id}
+      WHERE c.deck_id = ${deckId}::uuid
+    `,
+    db`
+      SELECT COUNT(*)::int AS session_count
+      FROM study_sessions
+      WHERE deck_id = ${deckId}::uuid AND user_id = ${user.id}
+    `,
+    db`
+      SELECT
+        c.id AS card_id,
+        c.question,
+        ucs.attempts,
+        ucs.correct,
+        CASE WHEN ucs.attempts > 0 THEN ROUND((ucs.correct::numeric / ucs.attempts) * 100, 1)::float ELSE 0 END AS accuracy,
+        ucs.last_reviewed_at AS last_reviewed
+      FROM user_card_stats ucs
+      JOIN cards c ON c.id = ucs.card_id
+      WHERE c.deck_id = ${deckId}::uuid AND ucs.user_id = ${user.id} AND ucs.flagged = TRUE
+      ORDER BY ucs.flagged_at DESC NULLS LAST
+    `,
+    db`
+      SELECT
+        id, mode, started_at, completed_at, cards_studied, cards_correct,
+        CASE WHEN cards_studied > 0 THEN ROUND((cards_correct::numeric / cards_studied) * 100, 1)::float ELSE 0 END AS accuracy,
+        CASE WHEN duration_seconds IS NOT NULL THEN ROUND(duration_seconds / 60.0, 1)::float ELSE 0 END AS duration_minutes
+      FROM study_sessions
+      WHERE deck_id = ${deckId}::uuid AND user_id = ${user.id}
+      ORDER BY started_at DESC
+      LIMIT 10
+    `,
+  ]);
 
-  const recentSessions = await db`
-    SELECT
-      id, mode, started_at, completed_at, cards_studied, cards_correct,
-      CASE WHEN cards_studied > 0 THEN ROUND((cards_correct::numeric / cards_studied) * 100, 1)::float ELSE 0 END AS accuracy,
-      CASE WHEN duration_seconds IS NOT NULL THEN ROUND(duration_seconds / 60.0, 1)::float ELSE 0 END AS duration_minutes
-    FROM study_sessions
-    WHERE deck_id = ${deckId}::uuid AND user_id = ${user.id}
-    ORDER BY started_at DESC
-    LIMIT 10
-  `;
+  const agg = aggRows[0] as any;
+  const sessAgg = sessAggRows[0] as { session_count: number } | undefined;
 
   const totalCards = agg?.total_cards || deck.card_count || 0;
   const cardsStudied = agg?.cards_studied || 0;
@@ -222,27 +241,45 @@ statsRoutes.post("/sessions/start", requireAuth, async (c) => {
   }
 
   const { deckId, mode } = parsed.data;
-  const access = await canAccessDeck(user.id, deckId);
-  if (!access.allowed) {
+  const db = getDb();
+  const deckRows = (await db`
+    SELECT d.name, d.user_id,
+      EXISTS (
+        SELECT 1
+        FROM shared_deck_access sda
+        JOIN deck_shares ds ON ds.id = sda.share_id
+        WHERE sda.deck_id = d.id
+          AND sda.user_id = ${user.id}
+          AND ds.is_public = TRUE
+          AND (ds.expires_at IS NULL OR ds.expires_at > NOW())
+      ) AS is_shared
+    FROM decks d
+    WHERE d.id = ${deckId}::uuid
+    LIMIT 1
+  `) as Array<{ name: string; user_id: string; is_shared: boolean }>;
+
+  if (deckRows.length === 0) {
+    return c.json({ error: "Deck not found" }, 404);
+  }
+  const deck = deckRows[0];
+  const isOwner = deck.user_id === user.id;
+  if (!isOwner && !deck.is_shared) {
     return c.json({ error: "Deck not found" }, 404);
   }
 
-  const db = getDb();
-  const [deck] = (await db`SELECT name FROM decks WHERE id = ${deckId}::uuid`) as Array<{ name: string }>;
-  const [session] = (await db`
-    INSERT INTO study_sessions (user_id, deck_id, mode)
-    VALUES (${user.id}, ${deckId}::uuid, ${mode})
-    RETURNING id AS session_id, deck_id, mode, started_at
-  `) as Array<any>;
-
-  if (access.isOwner) {
-    await db`UPDATE decks SET last_studied_at = NOW() WHERE id = ${deckId}::uuid AND user_id = ${user.id}`;
-  } else {
-    await db`UPDATE shared_deck_access SET last_studied_at = NOW() WHERE deck_id = ${deckId}::uuid AND user_id = ${user.id}`;
-  }
+  const [sessionRows] = await Promise.all([
+    db`
+      INSERT INTO study_sessions (user_id, deck_id, mode)
+      VALUES (${user.id}, ${deckId}::uuid, ${mode})
+      RETURNING id AS session_id, deck_id, mode, started_at
+    `,
+    isOwner
+      ? db`UPDATE decks SET last_studied_at = NOW() WHERE id = ${deckId}::uuid AND user_id = ${user.id}`
+      : db`UPDATE shared_deck_access SET last_studied_at = NOW() WHERE deck_id = ${deckId}::uuid AND user_id = ${user.id}`,
+  ]);
 
   return c.json({
-    ...session,
+    ...sessionRows[0],
     deck_name: deck.name,
   }, 201);
 });
@@ -299,25 +336,51 @@ statsRoutes.post("/cards/:cardId/stats", requireAuth, async (c) => {
   }
 
   const db = getDb();
-  // Verify user can access the deck containing this card
-  const cardCheck = (await db`SELECT deck_id FROM cards WHERE id = ${cardId}::uuid LIMIT 1`) as Array<{ deck_id: string }>;
-  if (cardCheck.length === 0) {
-    return c.json({ error: "Card not found" }, 404);
-  }
-  const access = await canAccessDeck(user.id, cardCheck[0].deck_id);
-  if (!access.allowed) {
-    return c.json({ error: "Card not found" }, 404);
-  }
-
-  const existing = (await db`
-    SELECT attempts, correct, flagged, current_streak, best_streak,
-           ease_factor::float AS ease_factor, interval_days, repetitions
-    FROM user_card_stats
-    WHERE user_id = ${user.id} AND card_id = ${cardId}::uuid
+  // Single-RTT read: verify card + deck access + existing stats + optional session ownership
+  const cardRows = (await db`
+    SELECT
+      c.deck_id,
+      d.user_id AS owner_id,
+      EXISTS (
+        SELECT 1
+        FROM shared_deck_access sda
+        JOIN deck_shares ds ON ds.id = sda.share_id
+        WHERE sda.deck_id = d.id
+          AND sda.user_id = ${user.id}
+          AND ds.is_public = TRUE
+          AND (ds.expires_at IS NULL OR ds.expires_at > NOW())
+      ) AS is_shared,
+      ucs.attempts,
+      ucs.correct,
+      ucs.flagged,
+      ucs.current_streak,
+      ucs.best_streak,
+      ucs.ease_factor::float AS ease_factor,
+      ucs.interval_days,
+      ucs.repetitions,
+      CASE
+        WHEN ${parsed.data.sessionId ?? null}::uuid IS NOT NULL
+        THEN EXISTS (
+          SELECT 1 FROM study_sessions ss
+          WHERE ss.id = ${parsed.data.sessionId ?? null}::uuid AND ss.user_id = ${user.id}
+        )
+        ELSE FALSE
+      END AS valid_session
+    FROM cards c
+    JOIN decks d ON d.id = c.deck_id
+    LEFT JOIN user_card_stats ucs ON ucs.card_id = c.id AND ucs.user_id = ${user.id}
+    WHERE c.id = ${cardId}::uuid
     LIMIT 1
   `) as Array<any>;
 
-  const prev = existing[0] || {};
+  if (cardRows.length === 0) {
+    return c.json({ error: "Card not found" }, 404);
+  }
+  const prev = cardRows[0];
+  if (prev.owner_id !== user.id && !prev.is_shared) {
+    return c.json({ error: "Card not found" }, 404);
+  }
+
   const qualityInput = parsed.data.quality !== undefined ? parsed.data.quality : parsed.data.correct;
   const sm2 = calculateSm2(
     {
@@ -335,75 +398,73 @@ statsRoutes.post("/cards/:cardId/stats", requireAuth, async (c) => {
   const accuracy = newAttempts > 0 ? (newCorrect / newAttempts) * 100 : 0;
   const autoFlagged = !prev.flagged && newAttempts >= 3 && accuracy < 50;
   const flagged = Boolean(prev.flagged || autoFlagged);
+  const validSessionId = prev.valid_session ? parsed.data.sessionId ?? null : null;
 
-  const [updated] = (await db`
-    INSERT INTO user_card_stats (
-      user_id, card_id, attempts, correct, flagged, flagged_at,
-      current_streak, best_streak, ease_factor, interval_days,
-      repetitions, next_review_at, last_reviewed_at
-    )
-    VALUES (
-      ${user.id},
-      ${cardId}::uuid,
-      ${newAttempts},
-      ${newCorrect},
-      ${flagged},
-      ${autoFlagged ? new Date().toISOString() : null},
-      ${sm2.currentStreak},
-      ${sm2.bestStreak},
-      ${sm2.easeFactor},
-      ${sm2.intervalDays},
-      ${sm2.repetitions},
-      ${sm2.nextReviewAt},
-      NOW()
-    )
-    ON CONFLICT (user_id, card_id) DO UPDATE SET
-      attempts = EXCLUDED.attempts,
-      correct = EXCLUDED.correct,
-      flagged = CASE WHEN ${autoFlagged} THEN TRUE ELSE user_card_stats.flagged END,
-      flagged_at = CASE WHEN ${autoFlagged} THEN NOW() ELSE user_card_stats.flagged_at END,
-      current_streak = EXCLUDED.current_streak,
-      best_streak = EXCLUDED.best_streak,
-      ease_factor = EXCLUDED.ease_factor,
-      interval_days = EXCLUDED.interval_days,
-      repetitions = EXCLUDED.repetitions,
-      next_review_at = EXCLUDED.next_review_at,
-      last_reviewed_at = NOW(),
-      updated_at = NOW()
-    RETURNING *
-  `) as Array<any>;
+  const [updatedRows] = await Promise.all([
+    db`
+      INSERT INTO user_card_stats (
+        user_id, card_id, attempts, correct, flagged, flagged_at,
+        current_streak, best_streak, ease_factor, interval_days,
+        repetitions, next_review_at, last_reviewed_at
+      )
+      VALUES (
+        ${user.id},
+        ${cardId}::uuid,
+        ${newAttempts},
+        ${newCorrect},
+        ${flagged},
+        ${autoFlagged ? new Date().toISOString() : null},
+        ${sm2.currentStreak},
+        ${sm2.bestStreak},
+        ${sm2.easeFactor},
+        ${sm2.intervalDays},
+        ${sm2.repetitions},
+        ${sm2.nextReviewAt},
+        NOW()
+      )
+      ON CONFLICT (user_id, card_id) DO UPDATE SET
+        attempts = EXCLUDED.attempts,
+        correct = EXCLUDED.correct,
+        flagged = CASE WHEN ${autoFlagged} THEN TRUE ELSE user_card_stats.flagged END,
+        flagged_at = CASE WHEN ${autoFlagged} THEN NOW() ELSE user_card_stats.flagged_at END,
+        current_streak = EXCLUDED.current_streak,
+        best_streak = EXCLUDED.best_streak,
+        ease_factor = EXCLUDED.ease_factor,
+        interval_days = EXCLUDED.interval_days,
+        repetitions = EXCLUDED.repetitions,
+        next_review_at = EXCLUDED.next_review_at,
+        last_reviewed_at = NOW(),
+        updated_at = NOW()
+      RETURNING *
+    `,
+    validSessionId
+      ? db`
+          UPDATE study_sessions
+          SET
+            cards_studied = cards_studied + 1,
+            cards_correct = cards_correct + ${sm2.correct ? 1 : 0}
+          WHERE id = ${validSessionId}::uuid AND user_id = ${user.id}
+        `
+      : Promise.resolve([]),
+    db`
+      INSERT INTO card_interactions (
+        session_id, user_id, card_id, interaction_type, correct,
+        quality, response_time_seconds, selected_option_index
+      )
+      VALUES (
+        ${validSessionId}::uuid,
+        ${user.id},
+        ${cardId}::uuid,
+        ${parsed.data.interactionType},
+        ${sm2.correct},
+        ${sm2.quality},
+        ${parsed.data.responseTime ?? null},
+        ${parsed.data.selectedOptionIndex ?? null}
+      )
+    `,
+  ]);
 
-  let validSessionId: string | null = null;
-  if (parsed.data.sessionId) {
-    const ownedSess = await db`
-      UPDATE study_sessions
-      SET
-        cards_studied = cards_studied + 1,
-        cards_correct = cards_correct + ${sm2.correct ? 1 : 0}
-      WHERE id = ${parsed.data.sessionId}::uuid AND user_id = ${user.id}
-      RETURNING id
-    `;
-    if (ownedSess.length > 0) {
-      validSessionId = parsed.data.sessionId;
-    }
-  }
-
-  await db`
-    INSERT INTO card_interactions (
-      session_id, user_id, card_id, interaction_type, correct,
-      quality, response_time_seconds, selected_option_index
-    )
-    VALUES (
-      ${validSessionId}::uuid,
-      ${user.id},
-      ${cardId}::uuid,
-      ${parsed.data.interactionType},
-      ${sm2.correct},
-      ${sm2.quality},
-      ${parsed.data.responseTime ?? null},
-      ${parsed.data.selectedOptionIndex ?? null}
-    )
-  `;
+  const updated = updatedRows[0] as any;
 
   return c.json({
     stats: {

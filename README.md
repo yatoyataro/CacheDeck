@@ -1,6 +1,9 @@
-# LarahCacheDeck
+# CacheDeck
 
-**LarahCacheDeck** is an AI-assisted flashcard and quiz study studio built with **React**, **Vite**, **Tailwind CSS**, **Hono**, **Neon** (Serverless Postgres, Neon Auth, Neon Object Storage), and **NVIDIA NIM** (`z-ai/glm-5.3-flash`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-ultra-550b-a55b`).
+**CacheDeck** is an AI-assisted flashcard and quiz study studio built with **React**, **Vite**, **Tailwind CSS**, **Hono**, **Neon** (Serverless Postgres, Neon Auth, Neon Object Storage), and **NVIDIA NIM** (`nvidia/nemotron-3.5-lightning-30b-a3b`, `z-ai/glm-5.3-flash`, `nvidia/nemotron-3-ultra-550b-a55b`).
+
+- Live App: https://cachedeck.vercel.app
+- Repository: https://github.com/yatoyataro/CacheDeck
 
 ## Features
 - **Document & Note AI Generation:** Upload PDF, DOCX, TXT, or Markdown files (up to 20 MB) or paste study notes to generate Bloom's taxonomy multiple-choice questions and flashcards with explanations.

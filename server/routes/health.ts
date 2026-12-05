@@ -23,7 +23,7 @@ healthRoutes.get("/health", async (c) => {
   return c.json(
     {
       status: postgresOk ? "ok" : "degraded",
-      app: "LarahCacheDeck",
+      app: "CacheDeck",
       services: {
         postgres: postgresOk,
         auth: authConfigured,

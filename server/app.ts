@@ -14,9 +14,7 @@ const app = new Hono().basePath("/api");
 
 function getAllowedOrigins(): Set<string> {
   const origins = new Set<string>([
-    "https://larahbigdeck.vercel.app",
-    "https://larah-big-deck.vercel.app",
-    "https://larahcachedeck.vercel.app",
+    "https://cachedeck.vercel.app",
   ]);
   if (process.env.VERCEL_URL) {
     origins.add(`https://${process.env.VERCEL_URL}`);
@@ -45,6 +43,14 @@ app.use("*", async (c, next) => {
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (
+    c.req.method === "GET" &&
+    !c.req.path.startsWith("/api/shares/public/") &&
+    c.req.path !== "/api/health" &&
+    !c.res.headers.has("Cache-Control")
+  ) {
+    c.header("Cache-Control", "private, no-cache");
+  }
 
   const status = c.res.status;
   const path = c.req.path;

@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { User, LogOut, ChevronDown, BookOpen } from "lucide-react";
 import { authService } from "@/services/authService";
-import { getProfile } from "@/services/profileService";
+import { getProfile, type UserProfile } from "@/services/profileService";
+import { queryKeys, readSessionCache, writeSessionCache } from "@/lib/queryCache";
 import { useToast } from "@/hooks/use-toast";
 
 export const UserAvatar = () => {
@@ -11,34 +13,21 @@ export const UserAvatar = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [isOpen, setIsOpen] = useState(false);
-  const [displayName, setDisplayName] = useState<string | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      if (!user) return;
-      try {
-        const profile = await getProfile();
-        if (!cancelled) {
-          setDisplayName(profile.display_name || user.name || null);
-          setAvatarUrl(profile.avatar_url || user.image || null);
-          setImageError(false);
-        }
-      } catch {
-        if (!cancelled) {
-          setDisplayName(user.name || null);
-          setAvatarUrl(user.image || null);
-        }
-      }
-    }
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
+  const profileCacheKey = `profile:${user?.id || "anon"}`;
+  const { data: profile } = useQuery<UserProfile>({
+    queryKey: queryKeys.profile(user?.id),
+    queryFn: async () => {
+      const fresh = await getProfile();
+      writeSessionCache(profileCacheKey, fresh);
+      return fresh;
+    },
+    enabled: Boolean(user?.id),
+    staleTime: 5 * 60_000,
+    initialData: () => readSessionCache<UserProfile>(profileCacheKey),
+  });
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -70,6 +59,8 @@ export const UserAvatar = () => {
 
   if (!user) return null;
 
+  const displayName = profile?.display_name || user.name || null;
+  const avatarUrl = profile?.avatar_url || user.image || null;
   const label = displayName || user.email?.split("@")[0] || "Learner";
   const initial = label.charAt(0).toUpperCase();
 
@@ -90,7 +81,7 @@ export const UserAvatar = () => {
             onError={() => setImageError(true)}
           />
         ) : (
-          <div className="w-8 h-8 rounded-lg gradient-primary flex items-center justify-center text-white font-semibold text-sm shadow-sm">
+          <div className="w-8 h-8 rounded-lg gradient-primary flex items-center justify-center text-primary-foreground font-semibold text-sm shadow-sm">
             {initial}
           </div>
         )}
