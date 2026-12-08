@@ -8,14 +8,15 @@ export const cardRoutes = new Hono();
 const uuidParam = z.string().uuid("Invalid ID");
 
 export const createCardSchema = z.object({
-  question: z.string().trim().min(1, "Question is required"),
-  answer: z.string().trim().min(1, "Answer is required"),
+  question: z.string().trim().min(1, "Question is required").max(5000, "Question must be 5000 characters or fewer"),
+  answer: z.string().trim().min(1, "Answer is required").max(5000, "Answer must be 5000 characters or fewer"),
   explanation: z.string().trim().max(2000).nullable().optional(),
   card_type: z.enum(["flashcard", "multiple_choice", "true_false"]).optional().default("flashcard"),
-  options: z.array(z.string()).nullable().optional(),
+  options: z.array(z.string().max(500)).max(12).nullable().optional(),
   correct_option_index: z.number().int().min(0).max(10).nullable().optional(),
   tags: z
-    .array(z.string())
+    .array(z.string().trim().max(40))
+    .max(20)
     .nullable()
     .optional()
     .transform((v) => v ?? []),
@@ -24,13 +25,13 @@ export const createCardSchema = z.object({
 });
 
 export const updateCardSchema = z.object({
-  question: z.string().trim().min(1, "Question is required").optional(),
-  answer: z.string().trim().min(1, "Answer is required").optional(),
+  question: z.string().trim().min(1, "Question is required").max(5000, "Question must be 5000 characters or fewer").optional(),
+  answer: z.string().trim().min(1, "Answer is required").max(5000, "Answer must be 5000 characters or fewer").optional(),
   explanation: z.string().trim().max(2000).nullable().optional(),
   card_type: z.enum(["flashcard", "multiple_choice", "true_false"]).optional(),
-  options: z.array(z.string()).nullable().optional(),
+  options: z.array(z.string().max(500)).max(12).nullable().optional(),
   correct_option_index: z.number().int().min(0).max(10).nullable().optional(),
-  tags: z.array(z.string()).nullable().optional(),
+  tags: z.array(z.string().trim().max(40)).max(20).nullable().optional(),
   position: z.number().int().min(0).optional(),
   difficulty: z.number().int().min(0).max(5).optional(),
 });
@@ -41,13 +42,18 @@ function formatZodIssue(issue?: z.ZodIssue, fallback = "Invalid payload"): strin
 }
 
 const reorderSchema = z.object({
-  cardOrders: z.array(
-    z.object({
-      cardId: z.string().uuid(),
-      position: z.number().int().min(0),
-    })
-  ),
+  cardOrders: z
+    .array(
+      z.object({
+        cardId: z.string().uuid(),
+        position: z.number().int().min(0),
+      })
+    )
+    .max(2000),
 });
+
+// Absolute per-deck card cap to bound database growth
+const MAX_CARDS_PER_DECK = 1000;
 
 cardRoutes.get("/decks/:deckId/cards", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
@@ -99,8 +105,16 @@ cardRoutes.post("/decks/:deckId/cards", requireAuth, async (c) => {
   const db = getDb();
   const data = parsed.data;
   const [posRow] = (await db`
-    SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM cards WHERE deck_id = ${deckId}::uuid
-  `) as Array<{ next_pos: number }>;
+    SELECT COALESCE(MAX(position), -1) + 1 AS next_pos, COUNT(*)::int AS card_count
+    FROM cards WHERE deck_id = ${deckId}::uuid
+  `) as Array<{ next_pos: number; card_count: number }>;
+
+  if (posRow.card_count >= MAX_CARDS_PER_DECK) {
+    return c.json(
+      { error: `This deck has reached the maximum of ${MAX_CARDS_PER_DECK} cards.`, code: "CARD_LIMIT_EXCEEDED", retryable: false },
+      400
+    );
+  }
 
   const [card] = await db`
     INSERT INTO cards (

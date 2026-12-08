@@ -56,7 +56,9 @@ async function ensureWasm(): Promise<void> {
       try {
         bytes = new Uint8Array(await fs.readFile(localWasm));
       } catch {
-        const res = await fetch("https://cdn.jsdelivr.net/npm/@resvg/resvg-wasm/index_bg.wasm");
+        // Fallback is pinned to the exact installed version so a compromised
+        // CDN package can't swap arbitrary wasm into our renderer.
+        const res = await fetch("https://cdn.jsdelivr.net/npm/@resvg/resvg-wasm@2.6.2/index_bg.wasm");
         if (!res.ok) throw new Error(`Failed to load resvg wasm (${res.status})`);
         bytes = new Uint8Array(await res.arrayBuffer());
       }
@@ -149,14 +151,6 @@ async function renderSatoriToPng(element: any): Promise<Uint8Array> {
 
   const resvg = new Resvg(svg, {
     fitTo: { mode: "width", value: 1200 },
-  });
-  return resvg.render().asPng();
-}
-
-export async function renderLogoPng(width: number, svgOverride?: string): Promise<Uint8Array> {
-  await ensureWasm();
-  const resvg = new Resvg(svgOverride || LOGO_SVG, {
-    fitTo: { mode: "width", value: width },
   });
   return resvg.render().asPng();
 }

@@ -40,6 +40,8 @@ async function verifyJwtToken(token: string): Promise<AuthUser | null> {
     const origin = new URL(authBaseUrl).origin;
     const { payload } = await jwtVerify(token, jwks, {
       issuer: [origin, authBaseUrl],
+      // Reject tokens minted for a different audience at the same issuer
+      audience: [origin, authBaseUrl],
     });
 
     if (!payload.sub || typeof payload.sub !== "string") {
@@ -56,7 +58,8 @@ async function verifyJwtToken(token: string): Promise<AuthUser | null> {
   }
 }
 
-const SESSION_CACHE_TTL_MS = 60_000;
+// Keep short: a revoked/deleted session keeps working up to this long per instance.
+const SESSION_CACHE_TTL_MS = 15_000;
 const SESSION_CACHE_MAX = 500;
 const sessionCache = new Map<string, { user: AuthUser; expiresAt: number }>();
 

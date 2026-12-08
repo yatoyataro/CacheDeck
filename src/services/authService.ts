@@ -122,6 +122,8 @@ class AuthService {
       }
 
       const state = await this.refreshSession();
+      // Ensure the Bearer JWT cache is (re)fetched for this new session
+      clearAuthTokenCache();
       return { user: state.user ?? res?.data?.user ?? null, error: null };
     } catch (err) {
       return {
@@ -152,6 +154,8 @@ class AuthService {
       }
 
       const state = await this.refreshSession();
+      // Ensure the Bearer JWT cache is (re)fetched for this new session
+      clearAuthTokenCache();
       return { user: state.user ?? res?.data?.user ?? null, error: null };
     } catch (err) {
       return {

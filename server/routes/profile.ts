@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAuth, type AuthUser } from "../auth.js";
 import { getDb } from "../db.js";
+import { getEnv } from "../env.js";
 import { deleteFromStorage } from "../storage.js";
 
 export const profileRoutes = new Hono();
@@ -22,8 +23,8 @@ const updateProfileSchema = z.object({
     .trim()
     .max(500)
     .refine(
-      (val) => !val || /^https?:\/\//i.test(val),
-      "Avatar URL must start with http:// or https://"
+      (val) => !val || /^https:\/\//i.test(val),
+      "Avatar URL must start with https://"
     )
     .nullable()
     .optional(),
@@ -117,6 +118,32 @@ profileRoutes.delete("/profile", requireAuth, async (c) => {
   await db`DELETE FROM uploads WHERE user_id = ${user.id}`;
   await db`DELETE FROM decks WHERE user_id = ${user.id}`;
   await db`DELETE FROM user_profiles WHERE id = ${user.id}`;
+
+  // 3. Best-effort deletion of the Neon Auth identity so "delete account"
+  // severs login too, not just app data. Requires NEON_AUTH_API_KEY (Neon Auth
+  // server API key); skipped with a warning when not configured.
+  const authApiKey = (process.env.NEON_AUTH_API_KEY || "").trim();
+  const { authBaseUrl } = getEnv();
+  if (authApiKey && authBaseUrl) {
+    try {
+      const res = await fetch(`${authBaseUrl}/admin/remove-user`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authApiKey}`,
+        },
+        body: JSON.stringify({ userId: user.id }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) {
+        console.warn("Neon Auth user deletion returned non-OK:", res.status, { userId: user.id });
+      }
+    } catch (err) {
+      console.warn("Neon Auth user deletion failed:", err instanceof Error ? err.message : err, { userId: user.id });
+    }
+  } else {
+    console.warn("NEON_AUTH_API_KEY not configured — Neon Auth user was NOT deleted on account deletion.", { userId: user.id });
+  }
 
   return c.json({ success: true });
 });

@@ -130,6 +130,23 @@ app.use("/upload/*", async (c, next) => {
   return next();
 });
 
+// Global request-body cap for JSON routes. Prevents small requests from
+// expanding into huge allocations during zod validation (memory-exhaustion DoS).
+// /upload/* is exempt — it's multipart with its own 20 MB file limit enforced
+// after parsing. 2.5 MB covers deck import (2 MB content cap) with headroom.
+app.use("*", async (c, next) => {
+  if (["POST", "PUT", "PATCH"].includes(c.req.method) && !c.req.path.startsWith("/api/upload/")) {
+    const contentLength = Number(c.req.header("content-length") || 0);
+    if (contentLength > 2.5 * 1024 * 1024) {
+      return c.json(
+        { error: "Request body too large.", code: "PAYLOAD_TOO_LARGE", retryable: false },
+        413
+      );
+    }
+  }
+  return next();
+});
+
 // Mount route modules
 app.route("/", healthRoutes);
 app.route("/", profileRoutes);

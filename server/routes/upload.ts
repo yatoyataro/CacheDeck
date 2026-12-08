@@ -13,6 +13,7 @@ import {
 } from "../storage.js";
 import { extractTextFromBuffer } from "../ai/extractText.js";
 import { generateCardsWithNim } from "../ai/nim.js";
+import { checkDeckCreationLimit, checkDeckTotalCap } from "../ratelimit.js";
 
 export const uploadRoutes = new Hono();
 
@@ -56,6 +57,12 @@ uploadRoutes.post("/upload/file", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
   const requestId = c.get("requestId");
   const startMs = Date.now();
+
+  const limitError = (await checkDeckCreationLimit(user.id)) || (await checkDeckTotalCap(user.id));
+  if (limitError) {
+    return c.json({ error: limitError, code: "DECK_LIMIT_EXCEEDED", stage: "upload", requestId, retryable: true }, 429);
+  }
+
   const formData = await c.req.formData();
   const file = formData.get("file");
   const deckName = String(formData.get("deckName") || "").trim();
@@ -155,29 +162,55 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
   }
   const upload = uploads[0];
 
-  if (upload.status === "completed") {
-    const existingCards = await db`
-      SELECT * FROM cards WHERE upload_id = ${uploadId}::uuid ORDER BY position ASC
-    `;
-    return c.json({
-      success: true,
-      upload_id: uploadId,
-      deck_id: upload.deck_id,
-      cards_created: existingCards.length,
-      model_used: upload.metadata?.model_used || "cached",
-      fallback_used: false,
-      cards: existingCards,
-    });
-  }
-
   if (!upload.storage_key) {
     return c.json({ error: "Upload storage key is missing.", code: "MISSING_STORAGE_KEY", stage: "validate", requestId, retryable: false }, 400);
   }
 
-  await db`
+  // Atomic claim: only one concurrent request can transition this upload into
+  // 'processing', so a double-submit can never run AI generation twice (billing).
+  // A 'processing' row older than 10 minutes is considered crashed (lambda max
+  // duration is 60s) and may be reclaimed.
+  const claimed = (await db`
     UPDATE uploads SET status = 'processing', error_message = NULL
-    WHERE id = ${uploadId}::uuid
-  `;
+    WHERE id = ${uploadId}::uuid AND user_id = ${user.id}
+      AND (
+        status IN ('pending', 'failed')
+        OR (status = 'processing' AND processed_at IS NULL AND created_at < NOW() - INTERVAL '10 minutes')
+      )
+    RETURNING *
+  `) as Array<any>;
+
+  if (claimed.length === 0) {
+    // Someone else (or a previous request) owns this transition
+    if (upload.status === "completed") {
+      const existingCards = await db`
+        SELECT * FROM cards WHERE upload_id = ${uploadId}::uuid ORDER BY position ASC
+      `;
+      return c.json({
+        success: true,
+        upload_id: uploadId,
+        deck_id: upload.deck_id,
+        cards_created: existingCards.length,
+        model_used: upload.metadata?.model_used || "cached",
+        fallback_used: false,
+        cards: existingCards,
+      });
+    }
+    if (upload.status === "processing") {
+      return c.json(
+        {
+          error: "This upload is already being processed. Please wait for it to finish.",
+          code: "UPLOAD_IN_PROGRESS",
+          stage: "validate",
+          requestId,
+          retryable: true,
+        },
+        409
+      );
+    }
+    return c.json({ error: "Upload not found or access denied.", code: "NOT_FOUND", stage: "validate", requestId, retryable: false }, 404);
+  }
+  const activeUpload = claimed[0];
 
   const totalStart = Date.now();
   let stage: "s3_download" | "text_extract" | "ai_generate" | "db_insert" = "s3_download";
@@ -185,17 +218,17 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
   logInfo("upload.process.start", {
     requestId,
     uploadId,
-    deckId: upload.deck_id,
+    deckId: activeUpload.deck_id,
     preset: opts.preset,
     count: opts.count,
     difficulty: opts.difficulty,
     cardStyle: opts.cardStyle,
-    fileSize: upload.file_size,
+    fileSize: activeUpload.file_size,
   });
 
   try {
     const tDownload = Date.now();
-    const buffer = await downloadBufferFromStorage(upload.storage_key);
+    const buffer = await downloadBufferFromStorage(activeUpload.storage_key);
     logInfo("upload.process.downloaded", {
       requestId,
       uploadId,
@@ -205,7 +238,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
 
     stage = "text_extract";
     const tExtract = Date.now();
-    const kind = inferKindFromRecord(upload.file_name, upload.mime_type);
+    const kind = inferKindFromRecord(activeUpload.file_name, activeUpload.mime_type);
     const extracted = await extractTextFromBuffer(buffer, kind);
     logInfo("upload.process.extracted", {
       requestId,
@@ -230,7 +263,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
 
     stage = "db_insert";
     const tDb = Date.now();
-    const createdCards = await insertCardsBatch(db, upload.deck_id, uploadId, cards);
+    const createdCards = await insertCardsBatch(db, activeUpload.deck_id, uploadId, cards);
 
     await db`
       UPDATE uploads
@@ -251,7 +284,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
     logInfo("upload.process.completed", {
       requestId,
       uploadId,
-      deckId: upload.deck_id,
+      deckId: activeUpload.deck_id,
       modelUsed,
       fallbackUsed,
       partial: Boolean(partial),
@@ -286,7 +319,7 @@ uploadRoutes.post("/upload/:uploadId/process", requireAuth, async (c) => {
     logError("upload.process.failed", appErr, {
       requestId,
       uploadId,
-      deckId: upload.deck_id,
+      deckId: activeUpload.deck_id,
       stage: appErr.stage || stage,
       durationMs: Date.now() - totalStart,
     });
@@ -314,6 +347,12 @@ uploadRoutes.post("/upload/process-notes", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
   const requestId = c.get("requestId");
   const startMs = Date.now();
+
+  const limitError = (await checkDeckCreationLimit(user.id)) || (await checkDeckTotalCap(user.id));
+  if (limitError) {
+    return c.json({ error: limitError, code: "DECK_LIMIT_EXCEEDED", stage: "validate", requestId, retryable: true }, 429);
+  }
+
   const body = await c.req.json().catch(() => ({}));
   const parsed = processNotesSchema.safeParse(body);
 

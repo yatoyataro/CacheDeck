@@ -3,29 +3,37 @@ import { z } from "zod";
 import { requireAuth, type AuthUser } from "../auth.js";
 import { canAccessDeck, getDb, insertCardsBatch, isDeckOwner } from "../db.js";
 import { deleteFromStorage } from "../storage.js";
+import { checkDeckCreationLimit, checkDeckTotalCap } from "../ratelimit.js";
 
 export const deckRoutes = new Hono();
 
 const uuidParam = z.string().uuid("Invalid deck ID");
 
 const cardInputSchema = z.object({
-  question: z.string().trim().min(1),
-  answer: z.string().trim().min(1),
+  question: z.string().trim().min(1).max(5000),
+  answer: z.string().trim().min(1).max(5000),
   explanation: z
     .string()
     .trim()
+    .max(2000)
     .nullable()
     .optional()
     .transform((v) => v ?? ""),
   card_type: z.enum(["flashcard", "multiple_choice", "true_false"]).optional().default("flashcard"),
-  options: z.array(z.string()).nullable().optional(),
+  options: z.array(z.string().max(500)).max(12).nullable().optional(),
   correct_option_index: z.number().int().min(0).max(10).nullable().optional(),
   tags: z
-    .array(z.string())
+    .array(z.string().trim().max(40))
+    .max(20)
     .nullable()
     .optional()
     .transform((v) => v ?? []),
 });
+
+// Escape LIKE wildcards so user input can't craft expensive scans (behavioral, not injection)
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 const createDeckSchema = z.object({
   name: z.string().trim().min(1, "Deck name is required").max(255),
@@ -112,8 +120,8 @@ function parseDelimitedCards(content: string, delimiter: "," | "\t") {
 
 deckRoutes.get("/decks", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
-  const q = (c.req.query("q") || "").trim();
-  const tag = (c.req.query("tag") || "").trim();
+  const q = (c.req.query("q") || "").trim().slice(0, 200);
+  const tag = (c.req.query("tag") || "").trim().slice(0, 200);
   const db = getDb();
 
   const rows = await db`
@@ -127,7 +135,7 @@ deckRoutes.get("/decks", requireAuth, async (c) => {
     LEFT JOIN cards c ON c.deck_id = d.id
     LEFT JOIN user_card_stats ucs ON ucs.card_id = c.id AND ucs.user_id = ${user.id}
     WHERE d.user_id = ${user.id}
-      AND (${q === ""} OR d.name ILIKE ${"%" + q + "%"} OR COALESCE(d.description, '') ILIKE ${"%" + q + "%"})
+      AND (${q === ""} OR d.name ILIKE ${"%" + escapeLike(q) + "%"} OR COALESCE(d.description, '') ILIKE ${"%" + escapeLike(q) + "%"})
       AND (${tag === ""} OR ${tag} = ANY(COALESCE(d.tags, '{}')))
     GROUP BY d.id
     ORDER BY d.created_at DESC
@@ -138,6 +146,12 @@ deckRoutes.get("/decks", requireAuth, async (c) => {
 
 deckRoutes.post("/decks", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
+
+  const limitError = (await checkDeckCreationLimit(user.id)) || (await checkDeckTotalCap(user.id));
+  if (limitError) {
+    return c.json({ error: limitError, code: "DECK_LIMIT_EXCEEDED", retryable: true }, 429);
+  }
+
   const body = await c.req.json();
   const parsed = createDeckSchema.safeParse(body);
 
@@ -164,6 +178,12 @@ deckRoutes.post("/decks", requireAuth, async (c) => {
 
 deckRoutes.post("/decks/import", requireAuth, async (c) => {
   const user = c.get("user") as AuthUser;
+
+  const limitError = (await checkDeckCreationLimit(user.id)) || (await checkDeckTotalCap(user.id));
+  if (limitError) {
+    return c.json({ error: limitError, code: "DECK_LIMIT_EXCEEDED", retryable: true }, 429);
+  }
+
   const body = await c.req.json();
   const parsed = importDeckSchema.safeParse(body);
 
@@ -318,6 +338,11 @@ deckRoutes.post("/decks/:deckId/duplicate", requireAuth, async (c) => {
   if (!deckIdCheck.success) return c.json({ error: "Invalid deck ID" }, 400);
   const deckId = deckIdCheck.data;
 
+  const limitError = (await checkDeckCreationLimit(user.id)) || (await checkDeckTotalCap(user.id));
+  if (limitError) {
+    return c.json({ error: limitError, code: "DECK_LIMIT_EXCEEDED", retryable: true }, 429);
+  }
+
   const access = await canAccessDeck(user.id, deckId);
   if (!access.allowed) {
     return c.json({ error: "Deck not found" }, 404);
@@ -367,7 +392,13 @@ deckRoutes.get("/decks/:deckId/export", requireAuth, async (c) => {
   const deck = deckRows[0];
 
   if (format === "csv") {
-    const esc = (s: string) => `"${String(s || "").replace(/"/g, '""')}"`;
+    // Quote per RFC-4180 and neutralize spreadsheet formula injection
+    // (=, +, -, @, tab, CR at start of a cell would otherwise execute in Excel/Sheets)
+    const esc = (s: string) => {
+      let v = String(s || "").replace(/"/g, '""');
+      if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+      return `"${v}"`;
+    };
     const header = "question,answer,explanation,tags";
     const rows = cards.map((card) =>
       [esc(card.question), esc(card.answer), esc(card.explanation || ""), esc((card.tags || []).join(";"))].join(",")
